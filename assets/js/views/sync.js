@@ -156,15 +156,15 @@ async function shortcutSheet(status, onDone) {
       h('p', { class: 'note' }, 'On your iPhone, open the Shortcuts app and make a new shortcut called "Farrell weigh-in". Add these actions in order:'),
       h('ol', { class: 'steps big' },
         h('li', null, h('strong', null, 'Find Health Samples'), ' where Type is Weight. Sort by Start Date, Latest First, Limit 1.'),
-        h('li', null, h('strong', null, 'Get Details of Health Samples'), ': Value. Add a second one for Unit, and a third for Start Date.'),
-        h('li', null, h('strong', null, 'Find Health Samples'), ' where Type is Body Fat Percentage, Latest First, Limit 1, then ', h('strong', null, 'Get Details'), ': Value. (Skip this if your scale has no body fat.)'),
-        h('li', null, h('strong', null, 'Get Contents of URL'), ' with the address below. Tap Show More: Method POST, Request Body JSON, and add these fields:',
+        h('li', null, h('strong', null, 'Set Variable'), ' named ', h('code', null, 'weight_s'), '.'),
+        h('li', null, h('strong', null, 'Find Health Samples'), ' where Type is Body Fat Percentage, Latest First, Limit 1, then ', h('strong', null, 'Set Variable'), ' named ', h('code', null, 'fat_s'), '. (Skip this if your scale has no body fat.)'),
+        h('li', null, h('strong', null, 'Get Contents of URL'), ' with the address below. Tap Show More: Method POST, Request Body JSON, and add these Text fields. For each, insert the variable, tap it and choose the detail:',
           h('ul', { class: 'json-fields' },
-            h('li', null, h('code', null, 'key'), ' (Text): your sync key below'),
-            h('li', null, h('code', null, 'weight'), ' (Number): the weight Value'),
-            h('li', null, h('code', null, 'unit'), ' (Text): the Unit'),
-            h('li', null, h('code', null, 'date'), ' (Text): the Start Date'),
-            h('li', null, h('code', null, 'body_fat'), ' (Number): the body fat Value'))),
+            h('li', null, h('code', null, 'key'), ': your sync key below'),
+            h('li', null, h('code', null, 'weight'), ': weight_s, Value'),
+            h('li', null, h('code', null, 'unit'), ': weight_s, Unit'),
+            h('li', null, h('code', null, 'date'), ': weight_s, Start Date'),
+            h('li', null, h('code', null, 'body_fat'), ': fat_s, Value'))),
         h('li', null, 'Optional: ', h('strong', null, 'Show Result'), ' with the Contents of URL, to see "Saved 195.8 lb for 2026-10-25".')),
       h('div', { class: 'copy-box' }, h('span', { class: 'tiny muted' }, 'Address'), h('code', null, status.endpoint), copyBtn(status.endpoint, 'Address')),
       key ? h('div', { class: 'copy-box key' }, h('span', { class: 'tiny muted' }, 'Sync key (shown once, keep it private)'), h('code', null, key), copyBtn(key, 'Key'))
@@ -181,7 +181,7 @@ async function healthShortcutSheet(status, onDone) {
     try { key = (await post('sync/key', {})).key; } catch (e) { toast(e.message, 'error'); return; }
   }
   const metric = (type, field, extra) => h('li', null, h('strong', null, 'Find Health Samples'), ` where Type is ${type}, Start Date is in the last 7 days. Sort by Start Date, ${extra || 'Group By Day'}. Then `,
-    h('strong', null, 'Get Details of Health Samples'), ': Value (rename it ', h('code', null, field), ') and again for Start Date (', h('code', null, `${field}_dates`), ').');
+    h('strong', null, 'Set Variable'), ' named ', h('code', null, field), '.');
   openSheet({
     title: 'Apple Health Shortcut',
     tall: true,
@@ -195,8 +195,8 @@ async function healthShortcutSheet(status, onDone) {
         metric('Resting Heart Rate', 'rhr'),
         metric('VO2 Max', 'vo2', 'Latest First, no grouping, Limit 5'),
         metric('Cardio Recovery', 'hrr', 'Latest First, no grouping, Limit 10'),
-        h('li', null, h('strong', null, 'Find Health Samples'), ' where Type is Heart Rate, Start Date is in the last 2 days, sorted by Start Date, no grouping or limit. ', h('strong', null, 'Get Details'), ': Value (', h('code', null, 'hr'), ') and Start Date (', h('code', null, 'hr_dates'), ').'),
-        h('li', null, h('strong', null, 'Get Contents of URL'), ' with the address below. Method POST, Request Body JSON. Add a Text field ', h('code', null, 'key'), ' with your sync key, then one Text field for each variable above, named the same (', h('code', null, 'steps'), ', ', h('code', null, 'steps_dates'), ', and so on).'),
+        h('li', null, h('strong', null, 'Find Health Samples'), ' where Type is Heart Rate, Start Date is in the last 2 days, sorted by Start Date, no grouping or limit. Then ', h('strong', null, 'Set Variable'), ' named ', h('code', null, 'hr'), '.'),
+        h('li', null, h('strong', null, 'Get Contents of URL'), ' with the address below. Method POST, Request Body JSON. Add a Text field ', h('code', null, 'key'), ' with your sync key. Then two Text fields for each variable, for example ', h('code', null, 'steps'), ' and ', h('code', null, 'steps_dates'), ': insert the ', h('code', null, 'steps'), ' variable in both, tap it, and choose ', h('strong', null, 'Value'), ' for the first and ', h('strong', null, 'Start Date'), ' for the second.'),
         h('li', null, 'Optional: ', h('strong', null, 'Show Result'), ' with the Contents of URL, to see "Saved 7 days, 1,240 minutes of heart rate".')),
       h('div', { class: 'copy-box' }, h('span', { class: 'tiny muted' }, 'Address'), h('code', null, status.endpoint), copyBtn(status.endpoint, 'Address')),
       key ? h('div', { class: 'copy-box key' }, h('span', { class: 'tiny muted' }, 'Sync key (shown once, keep it private)'), h('code', null, key), copyBtn(key, 'Key'))

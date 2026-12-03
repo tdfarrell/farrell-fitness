@@ -69,7 +69,7 @@ The installer creates the tables, your account and a starter exercise library wi
 
 ### 4. Apple Health (the iPhone Shortcut)
 
-The app can't read Apple Health directly (only native apps can), so an iPhone Shortcut reads it and sends it here. Steps are in **More > Reminders and sync > Apple Health > Set up the Shortcut**, which also makes your private sync key (shown once; the scale Shortcut uses the same key). The full build is in `claude/apple-health-shortcut.md` in the project. In short, for each of these the Shortcut uses **Find Health Samples** (Start Date in the last 7 days, sorted by Start Date, **Group By: Day** for the daily totals), then **Get Details of Health Samples** twice, for Value and Start Date:
+The app can't read Apple Health directly (only native apps can), so an iPhone Shortcut reads it and sends it here. Steps are in **More > Reminders and sync > Apple Health > Set up the Shortcut**, which also makes your private sync key (shown once; the scale Shortcut uses the same key). The full build is in `claude/apple-health-shortcut.md` in the project. In short, for each of these the Shortcut uses **Find Health Samples** (Start Date in the last 7 days, sorted by Start Date, **Group By: Day** for the daily totals), then **Set Variable** to name the result (for example `steps`):
 
 | Health type | Fields to send |
 |---|---|
@@ -81,7 +81,7 @@ The app can't read Apple Health directly (only native apps can), so an iPhone Sh
 | Cardio Recovery (no grouping, latest 10) | `hrr`, `hrr_dates` |
 | Heart Rate (last 2 days, no grouping) | `hr`, `hr_dates` |
 
-Then **Get Contents of URL**: `https://fit.yourdomain.com/api/?r=sync/health`, Method POST, Request Body JSON, with a Text field `key` (your sync key) and one Text field per variable above. Lists sent as text arrive one value per line, which the app expects. Optional `weight`, `unit`, `date` and `body_fat` send a weigh-in too. Run it from Shortcuts automations through the day and when you close the Fitness app. Each day keeps its newest numbers, so running it often is harmless.
+Then **Get Contents of URL**: `https://fit.yourdomain.com/api/?r=sync/health`, Method POST, Request Body JSON, with a Text field `key` (your sync key) and two Text fields per variable: insert the variable, tap it, and pick **Value** for `steps` and **Start Date** for `steps_dates` (and so on). Lists sent as text arrive one value per line, which the app expects. Optional `weight`, `unit`, `date` and `body_fat` send a weigh-in too. Run it from Shortcuts automations through the day and when you close the Fitness app. Each day keeps its newest numbers, so running it often is harmless.
 
 ### 5. The scheduled task (reminders and backups)
 
@@ -120,9 +120,9 @@ For a scale that syncs to Apple Health, such as Eufy (EufyLife > Me > Apple Heal
 1. In the app, **More > Reminders and sync > Smart scale > Set up the Shortcut**. This makes a private sync key and shows it once, with the address to send to.
 2. In the iPhone **Shortcuts** app, make a shortcut with these actions:
    - **Find Health Samples** where Type is Weight, sorted by Start Date, Latest First, Limit 1.
-   - **Get Details of Health Samples**: Value. Add two more for Unit and Start Date.
-   - **Find Health Samples** where Type is Body Fat Percentage, Latest First, Limit 1, then **Get Details**: Value (skip if your scale has no body fat).
-   - **Get Contents of URL** with the address. Method POST, Request Body JSON, with fields `key` (Text, your sync key), `weight` (Number), `unit` (Text), `date` (Text, the Start Date) and `body_fat` (Number).
+   - **Set Variable** named `weight_s`.
+   - **Find Health Samples** where Type is Body Fat Percentage, Latest First, Limit 1, then **Set Variable** named `fat_s` (skip if your scale has no body fat).
+   - **Get Contents of URL** with the address. Method POST, Request Body JSON, with Text fields `key` (your sync key), `weight`, `unit`, `date` and `body_fat`. For each, insert the variable, tap it and pick the detail: `weight_s` Value, Unit and Start Date; `fat_s` Value.
 3. In Shortcuts > **Automation**, add a Time of Day automation (for example 9:00 am daily) or App > your scale app > Is Closed, set to Run Immediately.
 
 Running it twice is harmless; each day keeps its newest reading. Reset the key in the app to stop a Shortcut from working.
