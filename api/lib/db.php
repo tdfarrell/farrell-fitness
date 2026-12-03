@@ -528,7 +528,7 @@ function schema_sql(string $driver): array {
 }
 
 // Bump when the schema changes. Existing databases are brought up to date on the next request.
-const SCHEMA_VERSION = 9;
+const SCHEMA_VERSION = 10;
 
 /** Columns added after the first release: [table, column, type]. */
 function added_columns(): array {
@@ -573,6 +573,26 @@ function added_columns(): array {
         ['workout_sets', 'side', 'VARCHAR(1)'],
         // Version 9: when a workout started, to line it up with watch heart rate and meals.
         ['workouts', 'started_at', 'INT'],
+        // Version 10: the expanded exercise model (categories, what each set records, load types, many
+        // pieces of equipment, muscles worked, sides), more set fields, workout blocks, activity details.
+        ['exercises', 'category', 'VARCHAR(16)'],
+        ['exercises', 'measures', 'VARCHAR(40)'],
+        ['exercises', 'load_type', 'VARCHAR(12)'],
+        ['exercises', 'bw_share', 'DOUBLE'],
+        ['exercises', 'equip_list', 'TEXT'],
+        ['exercises', 'secondary', 'TEXT'],
+        ['exercises', 'sides', 'VARCHAR(12)'],
+        ['exercises', 'rep_lo', 'INT'],
+        ['exercises', 'rep_hi', 'INT'],
+        ['workout_sets', 'distance_m', 'DOUBLE'],
+        ['workout_sets', 'kcal', 'DOUBLE'],
+        ['workout_sets', 'height_cm', 'DOUBLE'],
+        ['workout_sets', 'band', 'VARCHAR(40)'],
+        ['workout_sets', 'level', 'DOUBLE'],
+        ['workout_sets', 'rounds', 'INT'],
+        ['workout_sets', 'block', 'VARCHAR(4)'],
+        ['workouts', 'blocks', 'TEXT'],
+        ['cardio', 'detail', 'TEXT'],
     ];
 }
 
@@ -640,10 +660,70 @@ function migrate_data(PDO $pdo, int $from): void {
         // Past workouts get a start time from when they were saved, less their length.
         $pdo->exec('UPDATE workouts SET started_at = created_at - COALESCE(duration_min, 60) * 60 WHERE started_at IS NULL');
     }
+    if ($from < 10) {
+        // Every exercise gets a category, what its sets record, a load type, an equipment list and sides.
+        $up = $pdo->prepare('UPDATE exercises SET category = ?, measures = ?, load_type = ?, bw_share = ?, equip_list = ?, sides = ?, kind = ? WHERE id = ?');
+        foreach ($pdo->query('SELECT * FROM exercises WHERE category IS NULL')->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $m = exercise_model_from_legacy($r);
+            $up->execute([$m['category'], json_encode($m['measures']), $m['load_type'], $m['bw_share'], json_encode($m['equip_list']), $m['sides'], CATEGORY_KIND[$m['category']], $r['id']]);
+        }
+        // New starter exercises for the new categories, for everyone who doesn't have them yet.
+        if (function_exists('add_new_starter_exercises')) {
+            foreach ($pdo->query('SELECT id FROM users')->fetchAll(PDO::FETCH_COLUMN) as $uid) add_new_starter_exercises((int) $uid, $pdo);
+        }
+    }
 }
 
 const EQUIPMENT = ['Barbell', 'Dumbbell', 'Kettlebell', 'Machine', 'Cable', 'Resistance band', 'Bodyweight', 'Smith machine', 'EZ bar', 'Trap bar', 'Other'];
 const EXERCISE_KINDS = ['lift', 'plyo', 'core', 'carry', 'olympic', 'mobility', 'other'];
+
+/* The expanded exercise model (version 10). */
+const EXERCISE_CATEGORIES = ['Strength', 'Bodyweight', 'Plyometric', 'Olympic', 'Core', 'Carry', 'Conditioning', 'Agility', 'Combat', 'Mobility'];
+/** What each category means for the older type field: only Strength and Olympic count toward weight volume. */
+const CATEGORY_KIND = ['Strength' => 'lift', 'Bodyweight' => 'other', 'Plyometric' => 'plyo', 'Olympic' => 'olympic', 'Core' => 'core', 'Carry' => 'carry',
+    'Conditioning' => 'other', 'Agility' => 'other', 'Combat' => 'other', 'Mobility' => 'mobility'];
+/** What a set can record. An exercise records one or two of these. */
+const SET_MEASURES = ['reps', 'time', 'distance', 'calories', 'height', 'rounds'];
+/** How the load on a set is given: weight, your bodyweight, bodyweight plus a vest, assistance taken off, a band, or a machine's pin number. */
+const LOAD_TYPES = ['external', 'bodyweight', 'bw_plus', 'assisted', 'band', 'machine', 'none'];
+const EQUIPMENT_ALL = ['Barbell', 'Dumbbell', 'Kettlebell', 'EZ bar', 'Trap bar', 'Smith machine', 'Machine', 'Cable', 'Resistance band', 'Mini band',
+    'Suspension trainer', 'Pull-up bar', 'Dip station', 'Rings', 'Weight vest', 'Dip belt', 'Bench', 'Plyo box', 'Medicine ball', 'Slam ball', 'Sandbag',
+    'Sled', 'Battle ropes', 'Jump rope', 'Agility ladder', 'Cones', 'Hurdles', 'Heavy bag', 'Landmine', 'Bodyweight', 'Foam roller', 'Other'];
+const EXERCISE_SIDES = ['both', 'each', 'alternating'];
+const EXERCISE_COLS = 'id, name, muscle, equipment, kind, measure, hold_s, per_side, category, measures, load_type, bw_share, equip_list, secondary, sides, rep_lo, rep_hi';
+const BLOCK_FORMATS = ['straight', 'superset', 'circuit', 'emom', 'amrap', 'intervals', 'rounds', 'fortime'];
+
+/** The new model for an exercise saved before version 10. */
+function exercise_model_from_legacy(array $r): array {
+    $name = strtolower($r['name'] ?? '');
+    $equip = $r['equipment'] ?? null;
+    $kind = $r['kind'] ?? 'lift';
+    $timed = ($r['measure'] ?? 'reps') === 'time';
+    $bw = $equip === 'Bodyweight';
+    $category = ['lift' => $bw ? 'Bodyweight' : 'Strength', 'plyo' => 'Plyometric', 'core' => 'Core', 'carry' => 'Carry', 'olympic' => 'Olympic', 'mobility' => 'Mobility', 'other' => 'Conditioning'][$kind] ?? 'Strength';
+    $load = $bw ? (str_contains($name, 'weighted') ? 'bw_plus' : 'bodyweight') : ($equip === 'Resistance band' ? 'band' : 'external');
+    if ($timed && $bw) $load = 'bodyweight';
+    $list = $equip && $equip !== 'Other' ? [$equip] : [];
+    if ($bw) {
+        $list = [];
+        if (preg_match('/pull-?up|chin-?up|hang/', $name)) $list[] = 'Pull-up bar';
+        if (str_contains($name, 'dip')) $list[] = 'Dip station';
+        if ($load === 'bw_plus') $list[] = str_contains($name, 'dip') ? 'Dip belt' : 'Weight vest';
+        if (!$list) $list[] = 'Bodyweight';
+    }
+    return ['category' => $category, 'measures' => [$timed ? 'time' : 'reps'], 'load_type' => $load, 'bw_share' => default_bw_share($name),
+        'equip_list' => $list, 'sides' => !empty($r['per_side']) ? 'each' : 'both'];
+}
+
+/** Share of bodyweight moved, for bodyweight volume: about 65% in a push-up, all of it in a pull-up or dip. */
+function default_bw_share(string $name): float {
+    $n = strtolower($name);
+    if (preg_match('/push-?up|press-?up/', $n)) return 0.65;
+    if (preg_match('/pull-?up|chin-?up|dip|muscle-?up|hang/', $n)) return 1.0;
+    if (preg_match('/squat|lunge|step-?up|pistol|jump/', $n)) return 0.85;
+    if (preg_match('/plank|crunch|sit-?up|leg raise/', $n)) return 0.5;
+    return 0.7;
+}
 
 /** Free-text equipment onto the fixed list (null for blank). */
 function normalize_equipment($text): ?string {

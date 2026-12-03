@@ -1078,3 +1078,42 @@ a.insight-row .title { font-weight: 600; line-height: 1.3; }
 :root[data-theme="dark"] .gw-ic.ok { background: #183A28; color: #8FE0B0; }
 .callout .main.inline { display: block; line-height: 1.4; }
 .check-row input.switch { width: 50px; height: 30px; }
+
+/* ---------- expanded exercise model, blocks, rounds, records (December 2026) ---------- */
+.set-grid.gx input, .band-btn { width: 100%; min-width: 0; height: 44px; border-radius: 10px; border: 1px solid var(--field); background: var(--surface); color: var(--ink); font: 600 15px var(--body); text-align: center; padding: 0 4px; }
+.band-btn { cursor: pointer; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.set-grid.gx { gap: 6px; }
+.set-grid.gx.head > span { font-size: 12px; }
+.band-chip { display: inline-flex; align-items: center; gap: 6px; }
+.band-dot, .band-swatch { display: inline-block; width: 12px; height: 12px; border-radius: 6px; border: 1px solid rgba(0, 0, 0, 0.15); }
+.band-swatch { width: 18px; height: 18px; border-radius: 5px; flex: none; }
+.band-ladder { display: flex; flex-wrap: wrap; gap: 6px; }
+.block-frame { border: 2px solid var(--primary); border-radius: 22px; padding: 10px; display: flex; flex-direction: column; gap: 10px; background: var(--tint-primary); }
+.block-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 2px 6px 0; flex-wrap: wrap; }
+.block-title { font: 700 18px var(--display); color: var(--primary); }
+.block-item { display: grid; grid-template-columns: minmax(0, 1fr) 72px 92px 36px; gap: 6px; align-items: center; }
+.block-item .title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.block-item input, .block-item select { height: 40px; min-width: 0; border-radius: 10px; border: 1px solid var(--field); background: var(--surface); color: var(--ink); font: 500 14px var(--body); padding: 0 8px; }
+.emom-dots { display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); gap: 6px; }
+.emom-dot { height: 40px; border-radius: 10px; border: 1px dashed var(--field); background: var(--surface); color: var(--muted); font: 600 14px var(--body); cursor: pointer; }
+.emom-dot.hit { background: var(--primary); border: 1px solid var(--primary); color: var(--on-primary); }
+.emom-dot.miss { background: var(--warn-bg); border: 1px solid var(--warn-bg); color: var(--warn-ink); text-decoration: line-through; }
+.load-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+.load-card { display: flex; align-items: flex-start; gap: 10px; text-align: left; padding: 12px; border-radius: 14px; border: 1px solid var(--field); background: var(--surface); color: var(--ink); cursor: pointer; font: inherit; min-height: 44px; }
+.load-card .main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.load-card .title { font-weight: 600; }
+.lc-ring { flex: none; width: 20px; height: 20px; margin-top: 1px; border-radius: 10px; border: 2px solid var(--field); }
+.load-card[aria-checked="true"] { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); background: var(--tint-primary); }
+.load-card[aria-checked="true"] .lc-ring { border: 6px solid var(--primary); }
+.measure-chip { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1; padding: 6px 14px; }
+.measure-chip .tiny { font-weight: 500; opacity: 0.8; }
+.rep-range { display: flex; align-items: center; gap: 8px; }
+.rep-range input { width: 80px; }
+.counts-box { background: var(--ground); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
+.ghost-chip { border-style: dashed; }
+.act-group { display: flex; flex-direction: column; gap: 6px; }
+.act-group-name { font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; }
+.record-row .tag { flex: none; }
+.rec-val { font-size: 20px; text-align: right; min-width: 86px; }
+.round-run .run-name h1 { font-size: 34px; }
+.band-row .main { flex: 1; }

@@ -59,6 +59,7 @@ function default_settings(): array {
         'step_floor' => null,            // daily step floor; null uses the age-based default
         'max_hr' => null,                // your own max heart rate; null uses 208 - 0.7 x age
         'hr_meds' => false,              // a medication that blunts heart rate (e.g. a beta-blocker): Output leans on effort
+        'bands' => default_bands(),      // your resistance bands: [{name, kind: loop|mini, lo_kg, hi_kg}]; "counts as" is the middle
     ];
 }
 
@@ -71,6 +72,29 @@ function merge_settings(array $base, array $over): array {
         }
     }
     return $base;
+}
+
+function default_bands(): array {
+    $lb = fn($v) => round($v / 2.20462, 2);
+    return [
+        ['name' => 'Yellow', 'kind' => 'loop', 'lo_kg' => $lb(5), 'hi_kg' => $lb(15), 'color' => '#F2D24B'],
+        ['name' => 'Red', 'kind' => 'loop', 'lo_kg' => $lb(15), 'hi_kg' => $lb(35), 'color' => '#D9443F'],
+        ['name' => 'Blue', 'kind' => 'loop', 'lo_kg' => $lb(25), 'hi_kg' => $lb(65), 'color' => '#3B6FC4'],
+        ['name' => 'Black', 'kind' => 'loop', 'lo_kg' => $lb(35), 'hi_kg' => $lb(85), 'color' => '#1E2630'],
+        ['name' => 'Light', 'kind' => 'mini', 'lo_kg' => $lb(3), 'hi_kg' => $lb(6), 'color' => '#F4D9C9'],
+        ['name' => 'Medium', 'kind' => 'mini', 'lo_kg' => $lb(6), 'hi_kg' => $lb(12), 'color' => '#E8A07A'],
+        ['name' => 'Heavy', 'kind' => 'mini', 'lo_kg' => $lb(12), 'hi_kg' => $lb(18), 'color' => '#B5562A'],
+    ];
+}
+
+/** What a band (or several, "Black + Red") counts as in kg: the middle of each band's range, added up. */
+function band_kg(array $bands, ?string $text): ?float {
+    if (!$text) return null;
+    $by = [];
+    foreach ($bands as $b) $by[strtolower($b['name'])] = ((float) $b['lo_kg'] + (float) $b['hi_kg']) / 2;
+    $sum = 0; $found = false;
+    foreach (preg_split('/\s*\+\s*/', $text) as $part) { $k = strtolower(trim($part)); if (isset($by[$k])) { $sum += $by[$k]; $found = true; } }
+    return $found ? round($sum, 2) : null;
 }
 
 /** The step floor: your own, or by age (9,000 under 60, 7,000 from 60, the middle of the research ranges). */
@@ -139,6 +163,14 @@ function save_settings(int $uid, array $patch): array {
     $s['step_floor'] = $s['step_floor'] === null || $s['step_floor'] === '' ? null : (int) max(1000, min(30000, round((float) $s['step_floor'] / 500) * 500));
     $s['max_hr'] = $s['max_hr'] === null || $s['max_hr'] === '' ? null : (int) max(120, min(230, (int) $s['max_hr']));
     $s['hr_meds'] = (bool) $s['hr_meds'];
+    $bands = [];
+    foreach (array_slice((array) $s['bands'], 0, 30) as $b) {
+        if (!is_array($b) || trim((string) ($b['name'] ?? '')) === '') continue;
+        $lo = max(0, min(500, (float) ($b['lo_kg'] ?? 0))); $hi = max($lo, min(500, (float) ($b['hi_kg'] ?? $lo)));
+        $bands[] = ['name' => mb_substr(trim((string) $b['name']), 0, 20), 'kind' => ($b['kind'] ?? '') === 'mini' ? 'mini' : 'loop', 'lo_kg' => round($lo, 2), 'hi_kg' => round($hi, 2),
+            'color' => preg_match('/^#[0-9A-Fa-f]{6}$/', (string) ($b['color'] ?? '')) ? $b['color'] : '#9AA6B3'];
+    }
+    $s['bands'] = $bands;
     if (isset($s['goal']['target_kg']) && $s['goal']['target_kg'] !== null) $s['goal']['target_kg'] = max(30, min(300, (float) $s['goal']['target_kg']));
 
     db_update('users', ['settings' => json_encode($s)], ['id' => $uid]);

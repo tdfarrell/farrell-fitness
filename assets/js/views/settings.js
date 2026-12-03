@@ -11,6 +11,7 @@ const LB = 2.20462;
 export async function render(root, params = []) {
   if (params[0] === 'sync') return (await import('./sync.js')).render(root);
   if (params[0] === 'rest') return (await import('./resttimer.js')).render(root);
+  if (params[0] === 'bands') return (await import('./bands.js')).render(root);
   await loadSummary(true);
   const s = structuredClone(state.settings);
   const q = new URLSearchParams(location.hash.split('?')[1] || '');

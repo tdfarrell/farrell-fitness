@@ -157,7 +157,7 @@ q("UPDATE exercises SET per_side = 1 WHERE id = ?", [$sideP['id']]);
 $wall = $r['exercise']['id'] ?? 0;
 check($st === 200 && $r['exercise']['measure'] === 'time' && $r['exercise']['hold_s'] === 60 && $r['exercise']['per_side'] === true, 'save a timed exercise with a usual hold');
 [, $r] = api('exercises/save', ['id' => $wall, 'name' => 'Wall sit', 'measure' => 'minutes', 'hold_s' => 60, 'per_side' => 1]);
-check($r['exercise']['measure'] === 'reps' && $r['exercise']['hold_s'] === null && $r['exercise']['per_side'] === false, 'unknown measure is reps, and reps drop the hold settings');
+check($r['exercise']['measure'] === 'reps' && $r['exercise']['hold_s'] === null && $r['exercise']['sides'] === 'each', 'unknown measure is reps and drops the hold; each side is kept (reps can be one side at a time)');
 api('exercises/delete', ['id' => $wall]);
 $ago = date('Y-m-d', strtotime("$today -10 days"));
 api('workouts/save', ['date' => $ago, 'name' => 'Core', 'sets' => [['exercise_id' => $plank['id'], 'duration_s' => 50]]]);
@@ -621,10 +621,45 @@ q("DELETE FROM users WHERE username = 'taken'");
 check($st === 200 && count($r['journal']) === 1 && count($r['lab_results']) === 2 && count($r['meal_plans']) === 1 && isset($r['habits'], $r['blood_sugar'], $r['measurements'], $r['cardio']), 'export includes the new data');
 check(count($r['progress_photos']) === 1 && isset($r['medications_and_supplements'][0]['schedule']) && count($r['doses_taken']) >= 4, 'export includes photos (list only), med schedules and doses');
 
+/* The expanded exercise model, blocks and records */
+$exs = api('exercises')[1]['exercises'];
+$byName = []; foreach ($exs as $e) $byName[$e['name']] = $e;
+check(($byName['Bench press']['category'] ?? '') === 'Strength' && $byName['Bench press']['load_type'] === 'external' && $byName['Bench press']['equip_list'] === ['Barbell'], 'existing lifts become Strength with external load');
+check(($byName['Weighted pull-up']['category'] ?? '') === 'Bodyweight' && $byName['Weighted pull-up']['load_type'] === 'bw_plus' && in_array('Pull-up bar', $byName['Weighted pull-up']['equip_list'], true), 'weighted pull-up is bodyweight plus added, on a pull-up bar');
+check(($byName['Box jump']['measures'] ?? null) === ['height', 'reps'] && ($byName['Band face pull']['load_type'] ?? '') === 'band' && ($byName['Rower']['measures'] ?? null) === ['calories', 'time'], 'new starters: box jump, band face pull, rower');
+[$st, $r] = api('exercises/save', ['name' => 'Depth jump', 'category' => 'Plyometric', 'measures' => ['height', 'reps', 'distance'], 'load_type' => 'bodyweight', 'equip_list' => ['Plyo box', 'Spaceship'],
+    'secondary' => ['Glutes'], 'sides' => 'both', 'rep_lo' => 8, 'rep_hi' => 5, 'bw_share' => 3]);
+$dj = $r['exercise'];
+check($st === 200 && $dj['measures'] === ['height', 'reps'] && $dj['equip_list'] === ['Plyo box'] && $dj['kind'] === 'plyo' && $dj['rep_lo'] === 5 && $dj['rep_hi'] === 8 && $dj['bw_share'] == 1.5 && $dj['secondary'] === ['Glutes'],
+    'save an exercise in the new model: two measures, known equipment, sorted rep range, kind from category');
+$sled = $byName['Sled push']['id']; $face = $byName['Band face pull']['id']; $assist = $byName['Assisted pull-up']['id']; $box = $byName['Box jump']['id']; $row = $byName['Rower']['id'];
+[$st, $r] = api('workouts/save', ['date' => $yday, 'name' => 'Hybrid A', 'duration_min' => 40, 'sets' => [
+    ['exercise_id' => $assist, 'reps' => 8, 'weight_kg' => 20, 'block' => 'A'], ['exercise_id' => $face, 'reps' => 15, 'band' => 'Black + Red', 'block' => 'A'],
+    ['exercise_id' => $box, 'reps' => 5, 'height_cm' => 81], ['exercise_id' => $sled, 'distance_m' => 20, 'duration_s' => 21, 'weight_kg' => 80],
+    ['exercise_id' => $row, 'kcal' => 12, 'duration_s' => 60, 'block' => 'C'], ['exercise_id' => $row, 'kcal' => 13, 'duration_s' => 60, 'block' => 'bad']],
+    'blocks' => [['label' => 'A', 'format' => 'superset', 'rounds' => 3, 'rest_s' => 90], ['label' => 'C', 'format' => 'emom', 'minutes' => 8, 'hit' => [true, true, false], 'target' => '12 cal'], ['label' => '1x', 'format' => 'emom']]]);
+$hyb = $r['workout']['id'] ?? 0;
+[$st, $r] = api('workouts/get', null, ['id' => $hyb]);
+$w = $r['workout'] ?? [];
+check($st === 200 && count($w['blocks']) === 2 && $w['blocks'][1]['hit'] === [true, true, false] && $w['sets'][0]['block'] === 'A' && $w['sets'][5]['block'] === null, 'blocks and set blocks are saved; bad labels dropped');
+check($w['sets'][1]['band'] === 'Black + Red' && $w['sets'][2]['height_cm'] == 81 && $w['sets'][3]['distance_m'] == 20 && $w['sets'][4]['kcal'] == 12, 'set extras: band, height, distance, calories');
+check(abs($w['volume_kg']) < 0.01, 'bodyweight, band, plyo and conditioning sets add no weight volume');
+[$st, $r] = api('settings', ['bands' => [['name' => 'Red', 'kind' => 'loop', 'lo_kg' => 7, 'hi_kg' => 16], ['name' => 'Black', 'kind' => 'loop', 'lo_kg' => 16, 'hi_kg' => 39], ['name' => '', 'kind' => 'loop']]]);
+check($st === 200 && count($r['settings']['bands']) === 2 && $r['settings']['bands'][0]['color'] === '#9AA6B3', 'bands save, blank ones dropped');
+[$st, $r] = api('cardio/save', ['date' => $yday, 'activity' => 'Boxing', 'effort' => 8, 'detail' => ['style' => 'Heavy bag', 'rounds' => 6, 'round_s' => 180, 'rest_s' => 60]]);
+check($st === 200 && $r['session']['duration_s'] === 6 * 180 + 5 * 60 && $r['session']['detail']['rounds'] === 6, 'boxing rounds: time from rounds, round and rest');
+[$st, $r] = api('training/records');
+$rec = []; foreach ($r['records'] as $x) $rec[$x['name'] . '|' . $x['what']] = $x;
+check($st === 200 && ($rec['Box jump|Highest']['value']['v'] ?? 0) == 81 && ($rec['Band face pull|Heaviest band, 15 reps']['value']['v'] ?? '') === 'Black + Red'
+    && ($rec['Sled push|Fastest 20 m, heaviest load']['value']['v'] ?? 0) === 21 && ($rec['Assisted pull-up|Least assistance for 8 reps']['value']['v'] ?? 0) == 20
+    && isset($rec['Bench press|Best estimated max']) && ($rec['Boxing, heavy bag|Most 3-minute rounds']['value']['v'] ?? 0) === 6 && isset($rec['Rower|Most calories a minute']),
+    'records of every kind: jump, band, sled, assisted, lift, rounds, machine');
+api('workouts/delete', ['id' => $hyb]);
+
 /* WHOOP switched off (the default): nothing reads from it, its routes are gone */
 $cfgOff = $cfg; $cfgOff['whoop']['enabled'] = false;
 file_put_contents("$tmp.php", '<?php return ' . var_export($cfgOff, true) . ';');
-clearstatcache(); usleep(1100000); // let the server see the new file (opcache checks timestamps by the second)
+clearstatcache(); usleep(2200000); // let the server see the new file (opcache rechecks timestamps every 2 seconds)
 [$st, $r] = api('summary', null, ['from' => $yday, 'to' => $today]);
 check($st === 200 && $r['whoop']['enabled'] === false && $r['days'][1]['whoop'] === null && array_key_exists('ah', $r['days'][1]), 'WHOOP off: summary has no WHOOP data, Apple Health slot instead');
 [$st] = api('whoop/status');
@@ -640,7 +675,7 @@ check($st === 200 && !array_filter($r['habits'], fn($x) => $x['kind'] === 'sleep
 $hkey = $r['key'] ?? '';
 $d2 = date('M j, Y', strtotime('-2 days')); $d1 = date('M j, Y', strtotime('-1 day')); $d0 = date('M j, Y');
 $hrTimes = []; $hrVals = [];
-for ($i = 0; $i < 40; $i++) { $hrTimes[] = date('M j, Y \a\t g:i', strtotime("$today 07:00 +$i minutes")) . "\u{202F}" . date('A', strtotime("$today 07:00 +$i minutes")); $hrVals[] = 120 + ($i % 5); }
+for ($i = 0; $i < 40; $i++) { $hrTimes[] = date('M j, Y \a\t g:i', strtotime("$yday 07:00 +$i minutes")) . "\u{202F}" . date('A', strtotime("$yday 07:00 +$i minutes")); $hrVals[] = 120 + ($i % 5); }
 $hrTimes[] = $hrTimes[0]; $hrVals[] = 130; // two readings in one minute average out
 [$st, $r] = api('sync/health', ['key' => $hkey,
     'steps' => "9120\n10450\n4210", 'steps_dates' => "$d2 at 12:00 AM\n$d1 at 12:00 AM\n$d0 at 12:00 AM",
@@ -652,7 +687,7 @@ $hrTimes[] = $hrTimes[0]; $hrVals[] = 130; // two readings in one minute average
 check($st === 200 && $r['days'] === 3 && $r['heart_rate_minutes'] === 40, 'Apple Health sync saves daily numbers and heart rate by the minute');
 $row = q_one('SELECT * FROM health_daily WHERE user_id = 1 AND date = ?', [$yday]);
 check((int) $row['steps'] === 10450 && (float) $row['active_kcal'] == 620 && (float) $row['exercise_min'] == 41 && (float) $row['rhr'] == 54 && (float) $row['vo2max'] == 45.6, 'Apple Health values land on the right days');
-check((int) q_val('SELECT bpm FROM hr_minutes WHERE user_id = 1 AND ts = ?', [strtotime("$today 07:00")]) === 125, 'heart rate readings in the same minute are averaged');
+check((int) q_val('SELECT bpm FROM hr_minutes WHERE user_id = 1 AND ts = ?', [strtotime("$yday 07:00")]) === 125, 'heart rate readings in the same minute are averaged');
 [$st, $r] = api('sync/health', ['key' => $hkey, 'steps' => '4800', 'steps_dates' => "$d0 at 12:00 AM"], [], ['anonymous' => true]);
 check($st === 200 && (int) q_val('SELECT steps FROM health_daily WHERE user_id = 1 AND date = ?', [$today]) === 4800, 'a later sync replaces the day, not adds to it');
 [$st] = api('sync/health', ['key' => 'ffs_wrong', 'steps' => '1'], [], ['anonymous' => true]);

@@ -22,6 +22,7 @@ require __DIR__ . '/lib/schedule.php';
 require __DIR__ . '/lib/sync.php';
 require __DIR__ . '/lib/applehealth.php';
 require __DIR__ . '/lib/daytime.php';
+require __DIR__ . '/lib/records.php';
 require __DIR__ . '/lib/report.php';
 require __DIR__ . '/lib/nutrition.php';
 require __DIR__ . '/lib/seed.php';
@@ -315,16 +316,28 @@ function route_weights_delete(int $uid, string $m) {
 /* ---------- training ---------- */
 
 function exercise_out(array $r): array {
+    $list = fn($k) => isset($r[$k]) && $r[$k] ? (json_decode($r[$k], true) ?: []) : [];
+    $model = empty($r['category']) ? exercise_model_from_legacy($r) : null;
     return ['id' => (int) $r['id'], 'name' => $r['name'], 'muscle' => $r['muscle'], 'equipment' => $r['equipment'], 'kind' => $r['kind'] ?? 'lift',
         'measure' => ($r['measure'] ?? 'reps') === 'time' ? 'time' : 'reps', 'hold_s' => isset($r['hold_s']) && $r['hold_s'] !== null ? (int) $r['hold_s'] : null,
-        'per_side' => !empty($r['per_side'])];
+        'per_side' => !empty($r['per_side']),
+        'category' => $model['category'] ?? $r['category'],
+        'measures' => $model['measures'] ?? ($list('measures') ?: ['reps']),
+        'load_type' => $model['load_type'] ?? ($r['load_type'] ?: 'external'),
+        'bw_share' => isset($r['bw_share']) && $r['bw_share'] !== null ? (float) $r['bw_share'] : ($model['bw_share'] ?? 0.7),
+        'equip_list' => $model['equip_list'] ?? $list('equip_list'),
+        'secondary' => $list('secondary'),
+        'sides' => $model['sides'] ?? ($r['sides'] ?: 'both'),
+        'rep_lo' => isset($r['rep_lo']) && $r['rep_lo'] !== null ? (int) $r['rep_lo'] : null,
+        'rep_hi' => isset($r['rep_hi']) && $r['rep_hi'] !== null ? (int) $r['rep_hi'] : null];
 }
 
+
 function route_exercises(int $uid, string $m) {
-    $rows = q_all('SELECT id, name, muscle, equipment, kind, measure, hold_s, per_side FROM exercises WHERE user_id = ? AND archived = 0 ORDER BY name', [$uid]);
-    // The heaviest working set (the longest hold, for timed exercises) from the last session of each exercise, for the picker.
+    $rows = q_all('SELECT ' . EXERCISE_COLS . ' FROM exercises WHERE user_id = ? AND archived = 0 ORDER BY name', [$uid]);
+    // The best working set from the last session of each exercise, for the picker.
     $last = [];
-    foreach (q_all('SELECT s.exercise_id, w.date, s.weight_kg, s.reps, s.duration_s FROM workout_sets s JOIN workouts w ON w.id = s.workout_id
+    foreach (q_all('SELECT s.exercise_id, w.date, s.weight_kg, s.reps, s.duration_s, s.distance_m, s.kcal, s.height_cm, s.band, s.level, s.rounds FROM workout_sets s JOIN workouts w ON w.id = s.workout_id
         JOIN (SELECT s2.exercise_id ex, MAX(w2.date) d FROM workout_sets s2 JOIN workouts w2 ON w2.id = s2.workout_id WHERE w2.user_id = ? GROUP BY s2.exercise_id) l
           ON l.ex = s.exercise_id AND l.d = w.date
         WHERE w.user_id = ? AND s.warmup = 0', [$uid, $uid]) as $s) {
@@ -332,20 +345,44 @@ function route_exercises(int $uid, string $m) {
         $kg = $s['weight_kg'] === null ? null : (float) $s['weight_kg'];
         $sec = $s['duration_s'] === null ? null : (int) $s['duration_s'];
         $better = !isset($last[$id]) || ($kg ?? 0) > ($last[$id]['weight_kg'] ?? 0)
-            || (($kg ?? 0) == ($last[$id]['weight_kg'] ?? 0) && ($sec ?? 0) > ($last[$id]['duration_s'] ?? 0));
-        if ($better) $last[$id] = ['date' => $s['date'], 'weight_kg' => $kg, 'reps' => $s['reps'] === null ? null : (int) $s['reps'], 'duration_s' => $sec];
+            || (($kg ?? 0) == ($last[$id]['weight_kg'] ?? 0) && (($sec ?? 0) > ($last[$id]['duration_s'] ?? 0) || (int) $s['reps'] > ($last[$id]['reps'] ?? 0)));
+        if ($better) $last[$id] = ['date' => $s['date'], 'weight_kg' => $kg, 'reps' => $s['reps'] === null ? null : (int) $s['reps'], 'duration_s' => $sec,
+            'distance_m' => $s['distance_m'] === null ? null : (float) $s['distance_m'], 'kcal' => $s['kcal'] === null ? null : (float) $s['kcal'],
+            'height_cm' => $s['height_cm'] === null ? null : (float) $s['height_cm'], 'band' => $s['band'] ?: null, 'level' => $s['level'] === null ? null : (float) $s['level'],
+            'rounds' => $s['rounds'] === null ? null : (int) $s['rounds']];
     }
     return ['exercises' => array_map(fn($r) => exercise_out($r) + ['last' => $last[(int) $r['id']] ?? null], $rows)];
 }
 
 function route_exercises_save(int $uid, string $m) {
-    $kind = (string) param('kind', 'lift');
-    $measure = param('measure') === 'time' ? 'time' : 'reps';
+    $str = fn($k, $allowed, $def) => in_array(param($k), $allowed, true) ? param($k) : $def;
+    // The expanded model, with the older fields kept in step for screens and data that use them.
+    $category = $str('category', EXERCISE_CATEGORIES, null);
+    $kind = $category ? CATEGORY_KIND[$category] : $str('kind', EXERCISE_KINDS, 'lift');
+    if (!$category) $category = ['lift' => 'Strength', 'plyo' => 'Plyometric', 'core' => 'Core', 'carry' => 'Carry', 'olympic' => 'Olympic', 'mobility' => 'Mobility', 'other' => 'Conditioning'][$kind];
+    $measures = array_values(array_unique(array_intersect((array) (param('measures') ?? []), SET_MEASURES)));
+    if (!$measures) $measures = [param('measure') === 'time' ? 'time' : 'reps'];
+    $measures = array_slice($measures, 0, 2);
+    $timedOnly = $measures === ['time'];
+    $equipList = array_values(array_unique(array_intersect((array) (param('equip_list') ?? []), EQUIPMENT_ALL)));
+    if (!$equipList && param('equipment')) $equipList = [normalize_equipment(param('equipment'))];
+    $legacyEq = null;
+    foreach ($equipList as $e) if (in_array($e, EQUIPMENT, true)) { $legacyEq = $e; break; }
+    if (!$legacyEq && $equipList) $legacyEq = in_array('Bodyweight', $equipList, true) || in_array('Pull-up bar', $equipList, true) || in_array('Dip station', $equipList, true) ? 'Bodyweight' : 'Other';
+    $sides = $str('sides', EXERCISE_SIDES, param('per_side') ? 'each' : 'both');
     $hold = opt_num('hold_s');
+    $lo = opt_num('rep_lo'); $hi = opt_num('rep_hi');
+    $share = opt_num('bw_share');
+    $secondary = array_values(array_slice(array_filter(array_map(fn($x) => mb_substr(trim((string) $x), 0, 40), (array) (param('secondary') ?? []))), 0, 8));
     $data = ['name' => req_str('name', 120), 'muscle' => param('muscle') ? mb_substr(trim((string) param('muscle')), 0, 60) : null,
-        'equipment' => normalize_equipment(param('equipment')), 'kind' => in_array($kind, EXERCISE_KINDS, true) ? $kind : 'lift',
-        'measure' => $measure, 'hold_s' => $measure === 'time' && $hold !== null && $hold > 0 ? (int) min(36000, round($hold)) : null,
-        'per_side' => $measure === 'time' && param('per_side') ? 1 : 0];
+        'equipment' => $legacyEq, 'kind' => $kind,
+        'measure' => $timedOnly ? 'time' : 'reps', 'hold_s' => in_array('time', $measures, true) && $hold !== null && $hold > 0 ? (int) min(36000, round($hold)) : null,
+        'per_side' => $sides === 'each' ? 1 : 0,
+        'category' => $category, 'measures' => json_encode($measures), 'load_type' => $str('load_type', LOAD_TYPES, 'external'),
+        'bw_share' => $share === null ? default_bw_share((string) param('name', '')) : round(max(0, min(1.5, $share)), 2),
+        'equip_list' => json_encode($equipList), 'secondary' => json_encode($secondary), 'sides' => $sides,
+        'rep_lo' => $lo === null ? null : (int) max(1, min(100, $lo)), 'rep_hi' => $hi === null ? null : (int) max(1, min(100, $hi))];
+    if ($data['rep_lo'] && $data['rep_hi'] && $data['rep_hi'] < $data['rep_lo']) [$data['rep_lo'], $data['rep_hi']] = [$data['rep_hi'], $data['rep_lo']];
     if ($id = (int) param('id', 0)) {
         db_update('exercises', $data, ['id' => $id, 'user_id' => $uid]);
     } else {
@@ -361,7 +398,7 @@ function route_exercises_delete(int $uid, string $m) {
 
 function route_exercises_history(int $uid, string $m) {
     $id = (int) req_num('id');
-    $rows = q_all('SELECT w.id AS workout_id, w.date, s.reps, s.weight_kg, s.rpe, s.warmup, s.position, s.duration_s, s.side
+    $rows = q_all('SELECT w.id AS workout_id, w.date, s.reps, s.weight_kg, s.rpe, s.warmup, s.position, s.duration_s, s.side, s.distance_m, s.kcal, s.height_cm, s.band, s.level, s.rounds
         FROM workout_sets s JOIN workouts w ON w.id = s.workout_id
         WHERE w.user_id = ? AND s.exercise_id = ? ORDER BY w.date DESC, w.id DESC, s.position LIMIT 400', [$uid, $id]);
     $out = [];
@@ -370,7 +407,7 @@ function route_exercises_history(int $uid, string $m) {
         $out[$k] ??= ['workout_id' => (int) $k, 'date' => $r['date'], 'sets' => []];
         $out[$k]['sets'][] = ['reps' => $r['reps'] === null ? null : (int) $r['reps'], 'weight_kg' => $r['weight_kg'] === null ? null : (float) $r['weight_kg'],
             'rpe' => $r['rpe'] === null ? null : (float) $r['rpe'], 'warmup' => (bool) $r['warmup'],
-            'duration_s' => $r['duration_s'] === null ? null : (int) $r['duration_s'], 'side' => $r['side'] ?: null];
+            'duration_s' => $r['duration_s'] === null ? null : (int) $r['duration_s'], 'side' => $r['side'] ?: null] + set_extras_out($r);
     }
     return ['history' => array_values($out)];
 }
@@ -391,12 +428,44 @@ function workout_out(array $w, bool $withSets = true): array {
             'reps' => $s['reps'] === null ? null : (int) $s['reps'], 'weight_kg' => $s['weight_kg'] === null ? null : (float) $s['weight_kg'],
             'rpe' => $s['rpe'] === null ? null : (float) $s['rpe'], 'warmup' => (bool) $s['warmup'], 'kind' => $s['kind'] ?? 'lift',
             'duration_s' => $s['duration_s'] === null ? null : (int) $s['duration_s'], 'side' => $s['side'] ?: null,
-            'measure' => ($s['measure'] ?? 'reps') === 'time' ? 'time' : 'reps',
-        ], $sets);
+            'measure' => ($s['measure'] ?? 'reps') === 'time' ? 'time' : 'reps', 'block' => $s['block'] ?? null,
+        ] + set_extras_out($s), $sets);
+        $out['blocks'] = !empty($w['blocks']) ? (json_decode($w['blocks'], true) ?: []) : [];
     } else {
         $out['exercises'] = array_values(array_unique(array_column($sets, 'exercise')));
     }
     return $out;
+}
+
+/** Set fields beyond weight, reps and time (version 10). */
+function set_extras_out(array $s): array {
+    $f = fn($k) => isset($s[$k]) && $s[$k] !== null ? (float) $s[$k] : null;
+    return ['distance_m' => $f('distance_m'), 'kcal' => $f('kcal'), 'height_cm' => $f('height_cm'), 'band' => ($s['band'] ?? null) ?: null,
+        'level' => $f('level'), 'rounds' => isset($s['rounds']) && $s['rounds'] !== null ? (int) $s['rounds'] : null];
+}
+function set_extras_in(array $s): array {
+    $n = fn($k, $lo, $hi) => isset($s[$k]) && is_numeric($s[$k]) && $s[$k] >= $lo ? round(min($hi, (float) $s[$k]), 2) : null;
+    return ['distance_m' => $n('distance_m', 0.1, 1000000), 'kcal' => $n('kcal', 0.1, 10000), 'height_cm' => $n('height_cm', 1, 400),
+        'band' => isset($s['band']) && is_string($s['band']) && trim($s['band']) !== '' ? mb_substr(trim($s['band']), 0, 40) : null,
+        'level' => $n('level', 0, 1000), 'rounds' => ($r = $n('rounds', 1, 1000)) === null ? null : (int) $r,
+        'block' => isset($s['block']) && preg_match('/^[A-Z]{1,2}$/', (string) $s['block']) ? $s['block'] : null];
+}
+
+/** Workout blocks: supersets, circuits and timed formats, with their settings and result. */
+function clean_blocks($blocks): ?string {
+    if (!is_array($blocks) || !$blocks) return null;
+    $out = [];
+    foreach (array_slice($blocks, 0, 26) as $b) {
+        if (!is_array($b) || !preg_match('/^[A-Z]{1,2}$/', (string) ($b['label'] ?? ''))) continue;
+        $n = fn($k, $hi) => isset($b[$k]) && is_numeric($b[$k]) && $b[$k] >= 0 ? (int) min($hi, round((float) $b[$k])) : null;
+        $out[] = array_filter(['label' => $b['label'], 'format' => in_array($b['format'] ?? '', BLOCK_FORMATS, true) ? $b['format'] : 'straight',
+            'rounds' => $n('rounds', 100), 'rest_s' => $n('rest_s', 3600), 'work_s' => $n('work_s', 3600), 'minutes' => $n('minutes', 180), 'every_s' => $n('every_s', 600),
+            'cap_s' => $n('cap_s', 7200), 'target' => isset($b['target']) ? mb_substr((string) $b['target'], 0, 40) : null,
+            'result_rounds' => $n('result_rounds', 1000), 'result_reps' => $n('result_reps', 10000), 'result_s' => $n('result_s', 36000),
+            'hit' => isset($b['hit']) && is_array($b['hit']) ? array_values(array_map(fn($x) => (bool) $x, array_slice($b['hit'], 0, 180))) : null,
+            'name' => isset($b['name']) ? mb_substr((string) $b['name'], 0, 60) : null], fn($v) => $v !== null);
+    }
+    return $out ? json_encode($out) : null;
 }
 
 function route_workouts(int $uid, string $m) {
@@ -426,6 +495,7 @@ function route_workouts_save(int $uid, string $m) {
         'duration_min' => ($d = opt_num('duration_min')) === null ? null : (int) $d,
         'effort' => ($e = opt_num('effort')) === null ? null : (int) max(1, min(10, round($e))),
     ];
+    $data['blocks'] = clean_blocks(param('blocks'));
     // When it started: from the logger, or for one entered afterwards, an hour before it was saved.
     $start = opt_num('started_at');
     if ($start !== null && $start > 946684800 && $start < time() + 86400) $data['started_at'] = (int) $start;
@@ -452,7 +522,7 @@ function route_workouts_save(int $uid, string $m) {
                 'warmup' => !empty($s['warmup']) ? 1 : 0,
                 'duration_s' => isset($s['duration_s']) && is_numeric($s['duration_s']) && $s['duration_s'] > 0 ? (int) min(36000, round((float) $s['duration_s'])) : null,
                 'side' => in_array($s['side'] ?? null, ['L', 'R'], true) ? $s['side'] : null,
-            ]);
+            ] + set_extras_in($s));
         }
         $pdo->commit();
     } catch (Throwable $e) {

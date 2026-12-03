@@ -1,0 +1,125 @@
+// Full-screen round and interval timer: boxing rounds, intervals and Tabata, EMOM, AMRAP and for time.
+// Beeps the last 3 seconds of each phase, rings the bell on each change, keeps the screen on, and sends
+// a notification to a locked phone when the next phase starts.
+import { h, icon, svgRing } from '../ui.js';
+import { fmtHold } from '../hold.js';
+import { newTimer, timerNow, advanceTimer, pauseTimer, resumeTimer, extendTimer, skipPhase, workDone, workSeconds } from '../rounds.js';
+import { ring, playTone, alarmSettings, unlockAudio, scheduleRestPush, cancelRestPush } from '../restalarm.js';
+
+const C = 2 * Math.PI * 110;
+let open = null;
+
+/**
+ * Opens the timer. `kind` is rounds, intervals, emom, amrap or fortime. `saved` continues a timer
+ * (its state object). `onChange(state)` is called to persist it; `onFinish(result)` when it ends or you end it.
+ * Result: {rounds, work_s, total_s, count} (count is AMRAP rounds tapped).
+ */
+export function openRoundTimer({ title, subtitle = '', kind = 'rounds', phases, saved = null, onChange, onFinish }) {
+  open?.close(false);
+  unlockAudio();
+  const t = saved || newTimer({ now: Date.now(), phases });
+  let muted = !!t.muted, wake = null, beeped = -1, int = null;
+  const persist = () => onChange?.(t);
+  const awake = async (on) => { try { if (on && !wake) wake = await navigator.wakeLock?.request('screen'); else if (!on && wake) { const l = wake; wake = null; await l.release(); } } catch { wake = null; } };
+
+  const svg = svgRing(C, 0, false), arc = svg.lastChild;
+  const num = h('b'), sub = h('span'), label = h('h1'), pill = h('span', { class: 'run-side' });
+  const dots = h('div', { class: 'run-segs', 'aria-hidden': 'true' });
+  const nextB = h('b');
+  const muteB = h('button', { class: 'icon-btn run-mute' });
+  const pauseB = h('button', { class: 'btn outline-light' });
+  const midB = h('button', { class: 'btn light' });
+  const leftB = h('button', { class: 'btn outline-light' }, '+30 s');
+  const root = h('div', { class: 'stretch-run round-run', role: 'dialog', 'aria-label': `${title} timer` },
+    h('div', { class: 'run-top' }, muteB, h('span', { class: 'run-title' }, h('span', { style: { fontWeight: 600 } }, title), subtitle ? h('span', { class: 'tiny' }, subtitle) : null),
+      h('button', { class: 'btn sm outline-light', onclick: () => finish(true) }, 'End')),
+    h('div', { class: 'run-name' }, label, pill),
+    h('div', { class: 'run-ring', role: 'timer', 'aria-live': 'off' }, svg, h('span', { class: 'run-num' }, num, sub)),
+    dots,
+    h('div', { class: 'run-next' }, h('span', { class: 'tiny' }, 'Next'), nextB),
+    h('div', { class: 'run-ctl' }, leftB, pauseB, midB));
+  document.body.append(root);
+
+  const pushNext = () => {
+    cancelRestPush();
+    const st = timerNow(t, Date.now());
+    if (t.pauseAt || st.done || st.left == null || st.left < 3) return;
+    const nx = t.phases[st.idx + 1];
+    scheduleRestPush(st.left - 0.4, { title: !nx ? `${title} done` : nx.kind === 'rest' ? `Rest ${fmtHold(nx.secs)}` : kind === 'emom' ? `Minute ${nx.round}` : `Round ${nx.round}`,
+      body: `${title}. Tap to go back.` });
+  };
+  const sound = (fn) => { const a = alarmSettings(); if (!muted && a.sound) fn(a); if (a.vibrate) navigator.vibrate?.(150); };
+
+  function paint() {
+    const now = Date.now();
+    const ev = advanceTimer(t, now);
+    if (ev.length) {
+      persist();
+      if (ev.some(e => e.type === 'done')) { sound(() => ring(false)); finish(false); return; }
+      sound(() => ring(false));
+      beeped = -1; pushNext();
+    }
+    const st = timerNow(t, now);
+    const p = st.phase;
+    const wd = workDone(t, now);
+    if (p.secs != null && st.left <= 3.05 && st.left > 0 && Math.ceil(st.left) !== beeped) { beeped = Math.ceil(st.left); sound((a) => playTone('beeps', a.volume)); }
+    const open = p.secs == null;
+    num.textContent = open ? fmtHold(Math.floor(st.into)) : fmtHold(Math.ceil(st.left));
+    sub.textContent = t.pauseAt ? 'paused' : p.kind === 'lead' ? 'get ready' : p.kind === 'rest' ? 'rest' : open ? 'elapsed' : 'work';
+    arc.setAttribute('stroke', p.kind === 'work' ? '#FF914D' : '#B8C6DC');
+    arc.setAttribute('stroke-dashoffset', (C * (open ? 0 : 1 - st.left / p.secs)).toFixed(1));
+    label.textContent = kind === 'amrap' ? `${t.count || 0} round${t.count === 1 ? '' : 's'}` : kind === 'fortime' ? 'For time'
+      : `${kind === 'emom' ? 'Minute' : 'Round'} ${p.round || 1} of ${wd.total}`;
+    pill.textContent = p.kind === 'lead' ? 'Get ready' : p.kind === 'rest' ? 'Rest' : kind === 'amrap' ? `${fmtHold(p.secs)} cap` : 'Work';
+    dots.replaceChildren(...(wd.total <= 40 ? Array.from({ length: wd.total }, (_, i) => h('span', { class: i < wd.finished ? 'done' : i === wd.finished && p.kind === 'work' ? 'now' : '' })) : []));
+    const nx = t.phases[st.idx + 1];
+    nextB.textContent = !nx ? (open ? 'Tap Done when you finish' : 'Last one, then done')
+      : nx.kind === 'rest' ? `Rest ${fmtHold(nx.secs)}${t.phases[st.idx + 2] ? `, then ${kind === 'emom' ? 'minute' : 'round'} ${t.phases[st.idx + 2].round}` : ''}`
+      : `${kind === 'emom' ? 'Minute' : 'Round'} ${nx.round}`;
+    pauseB.textContent = t.pauseAt ? 'Resume' : 'Pause';
+    midB.textContent = kind === 'amrap' && p.kind === 'work' ? '+1 round' : kind === 'fortime' && p.kind === 'work' ? 'Done' : p.kind === 'rest' ? 'Skip rest' : p.kind === 'lead' ? 'Start now' : 'Next';
+    muteB.replaceChildren(icon(muted ? 'muted' : 'sound', 20));
+    muteB.setAttribute('aria-label', muted ? 'Bell off' : 'Bell on'); muteB.setAttribute('aria-pressed', String(!muted));
+    root.querySelector('.run-ring').setAttribute('aria-label', `${num.textContent} ${sub.textContent}, ${label.textContent}`);
+  }
+
+  pauseB.onclick = () => { const now = Date.now(); if (t.pauseAt) { resumeTimer(t, now); pushNext(); } else { pauseTimer(t, now); cancelRestPush(); } persist(); paint(); };
+  leftB.onclick = () => { extendTimer(t, 30); persist(); pushNext(); paint(); };
+  muteB.onclick = () => { muted = !muted; t.muted = muted; persist(); paint(); };
+  midB.onclick = () => {
+    const now = Date.now(), st = timerNow(t, now);
+    if (kind === 'amrap' && st.phase?.kind === 'work') { t.count = (t.count || 0) + 1; persist(); paint(); return; }
+    const ev = skipPhase(t, now);
+    persist();
+    if (ev.some(e => e.type === 'done')) { finish(false); return; }
+    sound(() => ring(false)); pushNext(); paint();
+  };
+
+  function result() {
+    const now = Date.now();
+    const wd = workDone(t, now);
+    const st = timerNow(t, now);
+    // A round counts once you're past half of it.
+    const partial = st.phase?.kind === 'work' && st.phase.secs && st.into >= st.phase.secs / 2 ? 1 : 0;
+    return { rounds: wd.finished + partial, work_s: workSeconds(t, now), total_s: Math.round(Math.min(st.total, t.phases.reduce((a, p) => a + (p.secs || 0), 0) || st.total)), count: t.count || 0, timer: t };
+  }
+  function finish(early) {
+    const r = result();
+    close(true);
+    onFinish?.({ ...r, early });
+  }
+  function close(clear) {
+    clearInterval(int); int = null; awake(false); cancelRestPush(); root.remove(); document.removeEventListener('visibilitychange', onVis);
+    if (open?.root === root) open = null;
+    if (clear) onChange?.(null);
+  }
+  const onVis = () => { if (document.visibilityState === 'visible') { wake = null; awake(true); paint(); } };
+  document.addEventListener('visibilitychange', onVis);
+  awake(true);
+  persist();
+  pushNext();
+  paint();
+  int = setInterval(paint, 200);
+  open = { root, close };
+  return open;
+}

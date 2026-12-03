@@ -43,6 +43,8 @@ jobs:
         run: node tests/nutrition.test.mjs
       - name: Hold timer for timed sets
         run: node tests/hold.test.mjs
+      - name: Round and interval timers
+        run: node tests/rounds.test.mjs
 
   deploy:
     needs: test

@@ -224,7 +224,7 @@ export async function render(root) {
       r.best_pace?.date >= mStart ? { d: r.best_pace.date, n: `${r.activity}, best pace`, v: fmtPace(r.activity, r.best_pace.distance_m, r.best_pace.duration_s) } : null]).filter(Boolean),
   ].sort((a, b) => (a.d < b.d ? 1 : -1)).slice(0, 5);
   const records = recs.length ? h('section', { class: 'card', 'aria-label': 'New records this month', style: { gap: '8px' } },
-    h('div', { class: 'card-head' }, h('h2', null, 'Records this month'), h('a', { class: 'small', href: '#/train/progress' }, 'All records')),
+    h('div', { class: 'card-head' }, h('h2', null, 'Records this month'), h('a', { class: 'small', href: '#/train/records' }, 'All records')),
     ...recs.map(r => h('div', { class: 'kv' }, h('span', null, r.n), h('span', { style: { fontWeight: 600, whiteSpace: 'nowrap' } }, `${r.v}, ${shortDate(r.d).split(', ').slice(1).join(', ')}`)))) : null;
 
   root.replaceChildren(

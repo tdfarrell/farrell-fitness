@@ -1,7 +1,10 @@
 <?php
 // Cardio sessions (logged here or imported from WHOOP) and training totals, records and trends.
 
-const CARDIO_ACTIVITIES = ['Run', 'Walk', 'Bike', 'Jump rope', 'Row', 'Swim', 'Hike', 'Elliptical', 'Stairs', 'Other'];
+const CARDIO_ACTIVITIES = ['Run', 'Walk', 'Bike', 'Hike', 'Row', 'Ski erg', 'Air bike', 'Elliptical', 'Stairs', 'Swim', 'Open water swim',
+    'Boxing', 'Kickboxing', 'Jump rope', 'Climbing', 'Team sport', 'Racket sport', 'Yoga', 'Pilates', 'HIIT class', 'Other'];
+/** Activities done in rounds, with a style and a round timer. */
+const ROUND_ACTIVITIES = ['Boxing', 'Kickboxing'];
 // Where a session was done, for the activities where it changes what's logged and how pace compares.
 const CARDIO_SETTINGS = ['Run' => ['treadmill', 'track', 'road'], 'Walk' => ['treadmill', 'track', 'road'], 'Bike' => ['stationary', 'road']];
 
@@ -48,6 +51,7 @@ function cardio_sessions(int $uid, string $from, string $to): array {
     if ($useWhoop) foreach (q_all('SELECT * FROM whoop_workouts WHERE user_id = ? AND date BETWEEN ? AND ?', [$uid, $from, $to]) as $w) $whoop[$w['whoop_id']] = $w;
     $out = [];
     $linked = [];
+    $hasHr = function_exists('hr_between') && (bool) q_val('SELECT 1 FROM hr_minutes WHERE user_id = ? LIMIT 1', [$uid]);
     foreach (q_all('SELECT * FROM cardio WHERE user_id = ? AND date BETWEEN ? AND ?', [$uid, $from, $to]) as $c) {
         $w = $useWhoop && $c['whoop_id'] ? ($whoop[$c['whoop_id']] ?? q_one('SELECT * FROM whoop_workouts WHERE user_id = ? AND whoop_id = ?', [$uid, $c['whoop_id']])) : null;
         if ($w) $linked[$w['whoop_id']] = true;
@@ -75,7 +79,15 @@ function cardio_sessions(int $uid, string $from, string $to): array {
             'cadence' => isset($c['cadence']) && $c['cadence'] !== null ? (int) $c['cadence'] : null,
             'watts' => isset($c['watts']) && $c['watts'] !== null ? (int) $c['watts'] : null,
             'record_key' => cardio_record_key($c['activity'], $c['setting'] ?? null),
+            'detail' => !empty($c['detail']) ? json_decode($c['detail'], true) : null,
         ];
+        // No heart rate typed in: fill it from Apple Health for the time of the session.
+        $i = count($out) - 1;
+        if ($out[$i]['avg_hr'] === null && $hasHr && $out[$i]['start_time'] && $out[$i]['duration_s']) {
+            $t0 = strtotime($c['date'] . ' ' . $out[$i]['start_time']);
+            $hr = hr_between($uid, $t0, $t0 + $out[$i]['duration_s']);
+            if (count($hr) >= max(3, $out[$i]['duration_s'] / 60 * 0.5)) { $out[$i]['avg_hr'] = (int) round(array_sum($hr) / count($hr)); $out[$i]['max_hr'] = max($hr); $out[$i]['hr_source'] = 'health'; }
+        }
     }
     foreach ($whoop as $id => $w) {
         if (isset($linked[$id]) || whoop_is_strength($w['sport'])) continue;
@@ -90,7 +102,7 @@ function cardio_sessions(int $uid, string $from, string $to): array {
             'zones' => $w['zones'] ? json_decode($w['zones'], true) : null,
             'effort' => null, 'reps' => null, 'notes' => null,
             'setting' => null, 'incline_pct' => null, 'laps' => null, 'lap_m' => null, 'lap_times' => null,
-            'resistance' => null, 'cadence' => null, 'watts' => null, 'record_key' => whoop_activity($w['sport']),
+            'resistance' => null, 'cadence' => null, 'watts' => null, 'record_key' => whoop_activity($w['sport']), 'detail' => null,
         ];
     }
     usort($out, fn($a, $b) => [$b['date'], $b['start_time'] ?? ''] <=> [$a['date'], $a['start_time'] ?? '']);
@@ -126,6 +138,15 @@ function route_cardio_save(int $uid, string $m) {
         'notes' => param('notes') ? mb_substr((string) param('notes'), 0, 2000) : null,
         'whoop_id' => $whoopId,
     ];
+    // Rounds (boxing and kickboxing): style, rounds, round and rest length. Other details: a free-text style.
+    $d = param('detail');
+    $detail = [];
+    if (is_array($d)) {
+        if (isset($d['style'])) $detail['style'] = mb_substr(trim((string) $d['style']), 0, 30);
+        foreach (['rounds' => 200, 'round_s' => 3600, 'rest_s' => 3600] as $k => $hi) if (isset($d[$k]) && is_numeric($d[$k]) && $d[$k] > 0) $detail[$k] = (int) min($hi, round((float) $d[$k]));
+    }
+    $data['detail'] = $detail ? json_encode($detail) : null;
+    if ($data['duration_s'] === null && !empty($detail['rounds']) && !empty($detail['round_s'])) $data['duration_s'] = $detail['rounds'] * $detail['round_s'] + max(0, $detail['rounds'] - 1) * ($detail['rest_s'] ?? 0);
     $setting = (string) param('setting', '');
     $data['setting'] = in_array($setting, CARDIO_SETTINGS[$activity] ?? [], true) ? $setting : null;
     $s = $data['setting'];
@@ -247,7 +268,7 @@ function route_training_stats(int $uid, string $m) {
             $cardio['by_activity'][$a]['sessions']++; $cardio['by_activity'][$a]['distance_m'] += $dist; $cardio['by_activity'][$a]['duration_s'] += $dur;
         }
         $rk = $s['record_key'] ?? $a;
-        $acts[$rk] ??= ['activity' => $rk, 'base_activity' => $a, 'longest_distance' => null, 'longest_time' => null, 'best_pace' => null, 'most_reps' => null];
+        $acts[$rk] ??= ['activity' => $rk, 'base_activity' => $a, 'longest_distance' => null, 'longest_time' => null, 'best_pace' => null, 'most_reps' => null, 'most_rounds' => null];
         $r = &$acts[$rk];
         $ref = ['date' => $s['date'], 'distance_m' => $s['distance_m'], 'duration_s' => $s['duration_s'], 'reps' => $s['reps'], 'id' => $s['id'], 'whoop_id' => $s['whoop_id']];
         if ($s['distance_m'] && (!$r['longest_distance'] || $s['distance_m'] > $r['longest_distance']['distance_m'])) $r['longest_distance'] = $ref;
@@ -258,6 +279,8 @@ function route_training_stats(int $uid, string $m) {
             if (!$r['best_pace'] || $pace < $r['best_pace']['sec_per_km']) $r['best_pace'] = $ref + ['sec_per_km' => round($pace, 1)];
         }
         if ($s['reps'] && (!$r['most_reps'] || $s['reps'] > $r['most_reps']['reps'])) $r['most_reps'] = $ref;
+        $rn = $s['detail']['rounds'] ?? null;
+        if ($rn && (!$r['most_rounds'] || $rn > $r['most_rounds']['rounds'])) $r['most_rounds'] = $ref + ['rounds' => $rn, 'round_s' => $s['detail']['round_s'] ?? null, 'style' => $s['detail']['style'] ?? null];
         unset($r);
     }
     $cardio['distance_m'] = round($cardio['distance_m']);

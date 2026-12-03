@@ -8,9 +8,19 @@ import { chart, dateTicks } from '../charts.js';
 import { fmtHold } from '../hold.js';
 import { loadDaytime } from '../daytime.js';
 
-export const ACTIVITIES = ['Run', 'Walk', 'Bike', 'Jump rope', 'Row', 'Swim', 'Hike', 'Elliptical', 'Stairs', 'Other'];
+export const ACTIVITY_GROUPS = [
+  ['Run, walk, ride', ['Run', 'Walk', 'Bike', 'Hike']],
+  ['Machines', ['Row', 'Ski erg', 'Air bike', 'Elliptical', 'Stairs']],
+  ['Water', ['Swim', 'Open water swim']],
+  ['Skill and sport', ['Boxing', 'Kickboxing', 'Jump rope', 'Climbing', 'Team sport', 'Racket sport']],
+  ['Classes', ['Yoga', 'Pilates', 'HIIT class', 'Other']],
+];
+export const ACTIVITIES = ACTIVITY_GROUPS.flatMap(([, a]) => a);
+/** Done in rounds: style, rounds, round and rest, and a round timer. */
+const ROUND_ACTS = new Set(['Boxing', 'Kickboxing']);
+const ROUND_STYLES = ['Heavy bag', 'Pads', 'Shadow', 'Sparring', 'Class'];
 const ICON = { Run: 'run', Walk: 'walk', Bike: 'bike', 'Jump rope': 'rope', Row: 'row', Swim: 'swim', Hike: 'hike', Stairs: 'stairs' };
-const DISTANCE = new Set(['Run', 'Walk', 'Bike', 'Row', 'Swim', 'Hike']);
+const DISTANCE = new Set(['Run', 'Walk', 'Bike', 'Row', 'Swim', 'Hike', 'Ski erg', 'Open water swim']);
 const SPEED = new Set(['Bike']);
 // Where a session was done, for activities where it changes what you log and how pace compares.
 export const SETTINGS = { Run: ['treadmill', 'track', 'road'], Walk: ['treadmill', 'track', 'road'], Bike: ['stationary', 'road'] };
@@ -169,8 +179,10 @@ export async function renderCardioForm(root, { id = null, whoopId = null } = {})
   const lastWhere = (a) => { try { return JSON.parse(localStorage.getItem('ff_cardio_where') || '{}')[a]; } catch { return null; } };
   const pickWhere = (a, cur) => (SETTINGS[a] ? (SETTINGS[a].includes(cur) ? cur : SETTINGS[a].includes(lastWhere(a)) ? lastWhere(a) : 'road') : null);
   let where = pickWhere(activity, s.id || s.whoop_id ? (s.setting || 'road') : s.setting);
-  const actBox = h('div', { class: 'act-grid', role: 'radiogroup', 'aria-label': 'Activity' });
-  const drawActs = () => actBox.replaceChildren(...ACTIVITIES.map(a => h('button', { type: 'button', role: 'radio', 'aria-checked': String(a === activity), onclick: () => { activity = a; where = pickWhere(a, where); drawActs(); drawWhere(); syncFields(); } }, a)));
+  const actBox = h('div', { class: 'stack', style: { gap: '10px' }, role: 'radiogroup', 'aria-label': 'Activity' });
+  const drawActs = () => actBox.replaceChildren(...ACTIVITY_GROUPS.map(([g, list]) => h('div', { class: 'act-group' },
+    h('span', { class: 'tiny muted act-group-name' }, g),
+    h('div', { class: 'chips' }, list.map(a => h('button', { type: 'button', class: 'chip', role: 'radio', 'aria-checked': String(a === activity), onclick: () => { activity = a; where = pickWhere(a, where); drawActs(); drawWhere(); syncFields(); } }, a))))));
   const whereBox = h('div', { class: 'segmented big', role: 'radiogroup', 'aria-label': 'Where' });
   const whereField = h('div', { class: 'field' }, h('span', null, 'Where'), whereBox);
   const drawWhere = () => {
@@ -193,6 +205,44 @@ export async function renderCardioForm(root, { id = null, whoopId = null } = {})
   const effIn = inp('cd-eff', s.effort ?? '', { inputmode: 'numeric', placeholder: 'Optional' });
   const kcalIn = inp('cd-kcal', s.kcal != null ? Math.round(s.kcal) : '', { inputmode: 'numeric', placeholder: 'Optional' });
   const notesIn = h('textarea', { id: 'cd-notes', rows: 2, placeholder: 'Route, conditions, how it felt' }, s.notes || '');
+  // Rounds: boxing and kickboxing.
+  const det = s.detail || {};
+  let style = det.style || 'Heavy bag';
+  const roundsIn = inp('cd-rounds', det.rounds ?? 6, { inputmode: 'numeric' });
+  const roundIn = inp('cd-round', fmtDur(det.round_s ?? 180), { inputmode: 'numeric', placeholder: '3:00' });
+  const restIn = inp('cd-rest', fmtDur(det.rest_s ?? 60), { inputmode: 'numeric', placeholder: '1:00' });
+  const styleBox = h('div', { class: 'chips', role: 'radiogroup', 'aria-label': 'Style' });
+  const drawStyle = () => styleBox.replaceChildren(...ROUND_STYLES.map(x => h('button', { type: 'button', class: 'chip', role: 'radio', 'aria-checked': String(style === x), onclick: () => { style = x; drawStyle(); } }, x)));
+  drawStyle();
+  const roundTotal = h('span', { class: 'small muted' });
+  const roundsMath = () => {
+    const n = parseInt(roundsIn.value, 10) || 0, r = parseDur(roundIn.value) || 0, rest = parseDur(restIn.value) || 0;
+    const tot = n * r + Math.max(0, n - 1) * rest;
+    roundTotal.textContent = n && r ? `${n} × ${fmtDur(r)} with ${fmtDur(rest)} rest = ${fmtDur(tot)}` : '';
+    return { n, r, rest, tot };
+  };
+  [roundsIn, roundIn, restIn].forEach(el => el.addEventListener('input', () => { roundsMath(); }));
+  const startRounds = async () => {
+    const { n, r, rest } = roundsMath();
+    if (!n || !r) { toast('Enter rounds and round length', 'error'); return; }
+    const { openRoundTimer } = await import('./roundtimer.js');
+    const { roundPhases } = await import('../rounds.js');
+    const started = new Date();
+    openRoundTimer({ title: activity, subtitle: `${style}, ${n} × ${fmtDur(r)}`, kind: 'rounds', phases: roundPhases({ rounds: n, work: r, rest }),
+      onFinish: (res) => {
+        roundsIn.value = res.rounds; roundsMath();
+        durIn.value = fmtDur(res.total_s);
+        if (!timeIn.value) timeIn.value = `${String(started.getHours()).padStart(2, '0')}:${String(started.getMinutes()).padStart(2, '0')}`;
+        toast(`${res.rounds} round${res.rounds === 1 ? '' : 's'} logged. Add effort and save.`);
+      } });
+  };
+  const roundsCard = h('section', { class: 'card', 'aria-label': 'Rounds' },
+    h('h2', null, 'Rounds'),
+    h('div', { class: 'field' }, h('span', null, 'Style'), styleBox),
+    h('div', { class: 'grid-3' }, fld('Rounds', roundsIn), fld('Round', roundIn), fld('Rest', restIn)),
+    roundTotal,
+    h('button', { class: 'btn kcal block', type: 'button', onclick: startRounds }, icon('timer', 18), 'Start rounds timer'));
+  roundsMath();
   // Treadmill: speed and incline. Track: laps and lap length. Stationary bike: resistance, cadence, power.
   const speedIn = inp('cd-speed', '', { inputmode: 'decimal', placeholder: 'Average' });
   const inclineIn = inp('cd-incline', s.incline_pct ?? '', { inputmode: 'decimal', placeholder: 'Average' });
@@ -269,6 +319,7 @@ export async function renderCardioForm(root, { id = null, whoopId = null } = {})
       trackDist.replaceChildren(`${fmt1(toDist(d) / (t / 3600))} ${speedUnit()}`, h('span', { class: 'small muted', style: { display: 'block', fontFamily: 'var(--body)', fontWeight: 500 } }, 'average speed'));
     } else extra.hidden = true;
     paceBox.hidden = !distAct;
+    roundsCard.hidden = !ROUND_ACTS.has(activity);
   };
   // Treadmill: distance and speed fill each other in from the time.
   distIn.addEventListener('input', () => { const t = parseDur(durIn.value), d = num(distIn); if (where === 'treadmill' && t && d) speedIn.value = +(d / (t / 3600)).toFixed(1); syncFields(); });
@@ -324,7 +375,9 @@ export async function renderCardioForm(root, { id = null, whoopId = null } = {})
       incline_pct: where === 'treadmill' ? num(inclineIn) : null,
       laps: where === 'track' ? num(lapsIn) : null, lap_m: where === 'track' ? lapM || null : null, lap_times: laps,
       resistance: where === 'stationary' ? num(resIn) : null, cadence: where === 'stationary' ? num(cadIn) : null, watts: where === 'stationary' ? num(wattsIn) : null,
+      detail: ROUND_ACTS.has(activity) ? { style, rounds: roundsMath().n || null, round_s: roundsMath().r || null, rest_s: roundsMath().rest || null } : null,
     };
+    if (ROUND_ACTS.has(activity) && !body.duration_s && roundsMath().tot) body.duration_s = roundsMath().tot;
     if (where) { try { const m = JSON.parse(localStorage.getItem('ff_cardio_where') || '{}'); m[activity] = where; localStorage.setItem('ff_cardio_where', JSON.stringify(m)); } catch {} }
     if (!body.duration_s && !body.distance_m && !body.whoop_id) { toast('Enter a time or a distance', 'error'); return; }
     try {
@@ -342,6 +395,7 @@ export async function renderCardioForm(root, { id = null, whoopId = null } = {})
     h('div', { class: 'stack', style: { maxWidth: '760px' } },
       warmCard,
       h('section', { class: 'card', 'aria-label': 'Activity' }, h('h2', null, 'Activity'), actBox, whereField),
+      roundsCard,
       h('section', { class: 'card', 'aria-label': 'Details' },
         h('div', { class: 'grid-2' }, fld('Date', dateIn), fld('Start time', timeIn)),
         h('div', { class: 'grid-2' }, lapsField, fld('Time', durIn), distField, speedField, inclineField),
