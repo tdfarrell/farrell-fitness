@@ -147,7 +147,7 @@ function usda_detail(string $fdcId): array {
 
 function off_lookup(string $code): ?array {
     [$status, $res] = http_request('GET', 'https://world.openfoodfacts.org/api/v2/product/' . urlencode($code)
-        . '.json?fields=code,product_name,brands,nutriments,serving_quantity,serving_size');
+        . '.json?fields=code,product_name,brands,nutriments,serving_quantity,serving_size,nova_group');
     if ($status >= 400 || !is_array($res) || ($res['status'] ?? 0) != 1) return null;
     $p = $res['product'];
     $n = $p['nutriments'] ?? [];
@@ -172,7 +172,24 @@ function off_lookup(string $code): ?array {
         'sodium' => isset($n['sodium_100g']) ? round1($n['sodium_100g'] * 1000) : null,
         'portions' => $portions,
         'micros' => $micros ?: null,
+        'nova' => isset($p['nova_group']) && is_numeric($p['nova_group']) ? (int) $p['nova_group'] : null,
+        'upf' => isset($p['nova_group']) && is_numeric($p['nova_group']) ? ((int) $p['nova_group'] === 4 ? 1.0 : 0.0) : null,
     ];
+}
+
+/** A recipe's ultra-processed share: its ingredients' calories from ultra-processed foods, over the calories that are known. */
+function recipe_upf(int $uid, $recipe): ?float {
+    $items = is_array($recipe) ? ($recipe['items'] ?? $recipe['ingredients'] ?? []) : [];
+    $up = 0; $known = 0;
+    foreach ($items as $it) {
+        $fid = (int) ($it['food_id'] ?? $it['id'] ?? 0);
+        if (!$fid) continue;
+        $f = q_one('SELECT kcal, upf FROM foods WHERE id = ? AND user_id = ?', [$fid, $uid]);
+        if (!$f || $f['upf'] === null) continue;
+        $k = (float) $f['kcal'] * (float) ($it['grams'] ?? 100) / 100;
+        $known += $k; $up += $k * (float) $f['upf'];
+    }
+    return $known > 0 ? round($up / $known, 3) : null;
 }
 
 function barcode_lookup(int $uid, string $code): ?array {
@@ -207,6 +224,7 @@ function food_row_out(array $r): array {
         'portions' => json_decode($r['portions'] ?? '[]', true) ?: [],
         'recipe' => $r['recipe'] ? json_decode($r['recipe'], true) : null,
         'micros' => !empty($r['micros']) ? json_decode($r['micros'], true) : null,
+        'upf' => isset($r['upf']) && $r['upf'] !== null ? (float) $r['upf'] : null,
         'use_count' => (int) $r['use_count'],
     ];
 }
@@ -235,6 +253,9 @@ function save_food(int $uid, array $f): int {
         'recipe' => isset($f['recipe']) ? json_encode($f['recipe']) : null,
         'archived' => 0,
     ];
+    // Ultra-processed: from Open Food Facts, a recipe's ingredients, or your own yes/no on a custom food.
+    if (array_key_exists('upf', $f)) $data['upf'] = $f['upf'] === null || $f['upf'] === '' ? null : max(0, min(1, (float) $f['upf']));
+    if ($source === 'recipe' && isset($f['recipe'])) $data['upf'] = recipe_upf($uid, $f['recipe']);
     // Keep nutrients we already have if this copy doesn't carry any (a search hit saved without details).
     $micros = clean_micros($f['micros'] ?? null);
     if ($micros !== null || in_array($source, ['custom', 'recipe'], true)) $data['micros'] = $micros === null ? null : json_encode($micros);

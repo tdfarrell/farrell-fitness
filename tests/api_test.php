@@ -656,6 +656,40 @@ check($st === 200 && ($rec['Box jump|Highest']['value']['v'] ?? 0) == 81 && ($re
     'records of every kind: jump, band, sled, assisted, lift, rounds, machine');
 api('workouts/delete', ['id' => $hyb]);
 
+/* Output, training analytics, body and food measures */
+[$st, $r] = api('workouts/save', ['date' => $today, 'name' => 'Output test', 'duration_min' => 50, 'effort' => 8, 'started_at' => strtotime("$today 06:00"),
+    'sets' => [['exercise_id' => $bench, 'reps' => 5, 'weight_kg' => 100, 'rpe' => 9], ['exercise_id' => $bench, 'reps' => 5, 'weight_kg' => 100, 'rpe' => 9], ['exercise_id' => $bench, 'reps' => 12, 'weight_kg' => 60, 'rpe' => 7]]]);
+$ow = $r['workout']['id'] ?? 0;
+[$st, $r] = api('output', null, ['from' => $yday, 'to' => $today]);
+$od = $r['days'][1] ?? [];
+$act = array_values(array_filter($od['activities'] ?? [], fn($a) => $a['type'] === 'workout' && $a['id'] === $ow))[0] ?? null;
+check($st === 200 && count($r['days']) === 2 && $act && $act['output'] > 0 && $act['output'] <= 21 && $act['muscle'] > 0 && $act['source'] === 'sets' && $od['output'] >= $act['output'] && $r['k'] > 0,
+    'Output: a workout without heart rate scores from its sets and effort; the day is at least the workout');
+[$st, $r] = api('output', null, ['from' => $today, 'to' => $yday]);
+check($st === 400, 'Output needs a sensible range');
+[$st, $r] = api('workouts/summary', null, ['id' => $ow]);
+check($st === 200 && $r['working_sets'] === 3 && $r['volume_kg'] == 1720 && $r['srpe'] === 400 && ($r['muscles']['Chest'] ?? 0) == 3 && $r['efforts'][8] === 2 && in_array($r['band'], ['Light', 'Moderate', 'Hard', 'All out'], true),
+    'workout summary: sets, weight volume, session load, muscles, effort spread, band');
+[$st, $r] = api('training/analytics');
+check($st === 200 && isset($r['load']['weeks'], $r['muscles']['list'], $r['next']['ready'], $r['endurance']['easy']) && count($r['load']['days']) === 7 && $r['k'] > 0, 'training analytics: load, muscles, next steps, endurance');
+api('workouts/delete', ['id' => $ow]);
+[$st] = api('measurements/save', ['kind' => 'grip', 'date' => $yday, 'value' => 50, 'value2' => 52]);
+[$st2] = api('measurements/save', ['kind' => 'bm_pushups', 'date' => $yday, 'value' => 34]);
+[$st3] = api('measurements/save', ['kind' => 'bm_Bad!', 'date' => $yday, 'value' => 1]);
+$g = q_one("SELECT * FROM measurements WHERE user_id = 1 AND kind = 'grip'");
+check($st === 200 && $st2 === 200 && $st3 === 400 && (float) $g['value2'] === 52.0, 'grip (both hands) and benchmark tests save; odd kinds are refused');
+[, $r] = api('foods/save', ['food' => ['name' => 'Protein bar', 'kcal' => 380, 'protein' => 30, 'carbs' => 35, 'fat' => 12, 'upf' => 1, 'portions' => [['label' => 'bar', 'grams' => 60]]]]);
+$bar = $r['food']['id'] ?? 0;
+[, $r] = api('foods/save', ['food' => ['name' => 'Oats', 'kcal' => 380, 'protein' => 13, 'carbs' => 66, 'fat' => 7, 'upf' => 0]]);
+$oats = $r['food']['id'] ?? 0;
+api('diary/add', ['date' => $yday, 'meal' => 'Snacks', 'food' => $bar, 'grams' => 60]);
+api('diary/add', ['date' => $yday, 'meal' => 'Breakfast', 'food' => $oats, 'grams' => 60]);
+[$st, $r] = api('food/processing');
+$day = array_values(array_filter($r['days'], fn($d) => $d['date'] === $yday))[0] ?? null;
+check($st === 200 && $day && $day['share'] === 50 && ($r['top'][0]['name'] ?? '') === 'Protein bar', 'ultra-processed share by day, from foods marked or scanned, with top contributors');
+[, $r] = api('foods/save', ['food' => ['name' => 'Bar and oats', 'source' => 'recipe', 'kcal' => 380, 'recipe' => ['servings' => 1, 'ingredients' => [['food_id' => $bar, 'grams' => 50], ['food_id' => $oats, 'grams' => 150]]]]]);
+check(abs(($r['food']['upf'] ?? -1) - 0.25) < 0.01, 'a recipe is ultra-processed by the calorie share of its ingredients');
+
 /* WHOOP switched off (the default): nothing reads from it, its routes are gone */
 $cfgOff = $cfg; $cfgOff['whoop']['enabled'] = false;
 file_put_contents("$tmp.php", '<?php return ' . var_export($cfgOff, true) . ';');

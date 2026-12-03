@@ -232,20 +232,22 @@ function route_measurements(int $uid, string $m) {
 
 function route_measurements_save(int $uid, string $m) {
     $kind = (string) param('kind');
-    if (!in_array($kind, MEASUREMENT_KINDS, true)) fail(400, 'Unknown measurement');
+    // Grip strength (value is the left hand, value2 the right, kg) and benchmark tests (bm_<key>) are measurements too.
+    if (!in_array($kind, MEASUREMENT_KINDS, true) && $kind !== 'grip' && !preg_match('/^bm_[a-z0-9_]{1,20}$/', $kind)) fail(400, 'Unknown measurement');
     $v = req_num('value');
     [$lo, $hi] = measurement_range($kind);
     if ($v < $lo || $v > $hi) fail(400, 'That value looks out of range');
     $v2 = opt_num('value2');
     if ($kind === 'bp' && ($v2 === null || $v2 < 30 || $v2 > 160)) fail(400, 'Enter both blood pressure numbers');
+    if ($kind === 'grip' && $v2 !== null && ($v2 < 5 || $v2 > 150)) fail(400, 'That grip reading looks out of range');
     db_upsert('measurements', ['user_id' => $uid, 'date' => req_date(), 'kind' => $kind],
-        ['value' => $v, 'value2' => $kind === 'bp' ? $v2 : null, 'note' => param('note') ? mb_substr((string) param('note'), 0, 255) : null]);
+        ['value' => $v, 'value2' => in_array($kind, ['bp', 'grip'], true) ? $v2 : null, 'note' => param('note') ? mb_substr((string) param('note'), 0, 255) : null]);
     return route_measurements($uid, 'GET');
 }
 
 function measurement_range(string $kind): array {
     return ['vo2max' => [10, 95], 'bp' => [60, 260], 'body_fat' => [2, 70], 'neck' => [20, 70], 'arm_l' => [15, 80], 'arm_r' => [15, 80],
-        'calf_l' => [15, 80], 'calf_r' => [15, 80], 'thigh_l' => [25, 120], 'thigh_r' => [25, 120]][$kind] ?? (in_array($kind, BODY_KINDS, true) ? [30, 250] : [0, 1000]);
+        'calf_l' => [15, 80], 'calf_r' => [15, 80], 'thigh_l' => [25, 120], 'thigh_r' => [25, 120], 'grip' => [5, 150]][$kind] ?? (in_array($kind, BODY_KINDS, true) ? [30, 250] : (str_starts_with($kind, 'bm_') ? [0, 100000] : [0, 1000]));
 }
 
 /** Save a set of body measurements for one day: values = {kind: number or null}. Null clears that kind. */

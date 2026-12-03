@@ -176,5 +176,8 @@ export async function render(root) {
         h('div', { class: 'grow-3 stack' }, todayCard,
           drinks ? drinksCard(today, drinks, { onRefresh: () => { state.stale = true; refresh(); } }) : null,
           calCard, macroCard),
-        h('div', { class: 'grow-2 stack' }, calendar, recent, topCard))));
+        h('div', { class: 'grow-2 stack' }, h('a', { class: 'linkcard', href: '#/food/processing' },
+          h('span', { style: { display: 'flex', flexDirection: 'column', gap: '2px' } }, h('span', { style: { fontWeight: 600 } }, 'Ultra-processed share'),
+            h('span', { class: 'small', style: { color: 'var(--on-deep-muted)' } }, 'Share of calories, top contributors, weekends')), icon('right', 20)),
+          calendar, recent, topCard))));
 }

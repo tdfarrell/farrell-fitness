@@ -40,6 +40,7 @@ export async function render(root, params) {
   }
   if (a === 'progress') return renderProgress(root);
   if (a === 'records') return (await import('./records.js')).render(root);
+  if (['output', 'load', 'muscles', 'next', 'endurance', 'benchmark'].includes(a)) return (await import('./analytics.js')).render(root, a);
   if (a === 'stretch') return (await import('./stretch.js')).render(root, params.slice(1));
   if (a === 'schedule') return (await import('./schedule.js')).render(root);
   if (a === 'new') { const q = new URLSearchParams(location.hash.split('?')[1] || ''); return startWorkout(root, q.get('routine'), { noWarm: q.has('nowarm'), cooldown: q.get('cooldown') }); }
@@ -1346,7 +1347,7 @@ function renderActive(root) {
 
 async function renderSaved(root, id) {
   root.replaceChildren(loading());
-  const [{ workout: w }, exList] = await Promise.all([get('workouts/get', { id }), exercises()]);
+  const [{ workout: w }, exList, sum] = await Promise.all([get('workouts/get', { id }), exercises(), get('workouts/summary', { id }).catch(() => null)]);
   const defs = Object.fromEntries(exList.map(e => [e.id, e]));
   const blockFmt = Object.fromEntries((w.blocks || []).map(b => [b.label, b]));
   const groups = [];
@@ -1376,7 +1377,8 @@ async function renderSaved(root, id) {
         await post('workouts/delete', { id: w.id }); histCache.clear(); toast('Workout deleted'); location.hash = '#/train';
       } }, 'Delete')]),
     h('div', { class: 'stack', style: { maxWidth: '760px' } },
-      h('div', { class: 'card', style: { display: 'grid', gridTemplateColumns: `repeat(${w.effort ? 4 : 3}, minmax(0, 1fr))` } },
+      sum ? workoutSummary(sum) : null,
+      sum ? null : h('div', { class: 'card', style: { display: 'grid', gridTemplateColumns: `repeat(${w.effort ? 4 : 3}, minmax(0, 1fr))` } },
         h('div', { class: 'stat' }, h('span', { class: 'num' }, w.set_count), h('span', { class: 'label' }, 'working sets')),
         w.effort ? h('div', { class: 'stat' }, h('span', { class: 'num' }, `${w.effort}/10`), h('span', { class: 'label' }, 'session effort')) : null,
         h('div', { class: 'stat' }, h('span', { class: 'num' }, fmt0(toDisplayW(w.volume_kg))), h('span', { class: 'label' }, `${wUnit()} volume`)),
@@ -1515,4 +1517,42 @@ function bandScore(band, reps) {
   if (!band) return null;
   const parts = band.split(/\s*\+\s*/).map(p => order.indexOf(p.toLowerCase())).filter(i => i >= 0);
   return parts.length ? parts.reduce((a, i) => a + (i + 1) * 100, 0) + (reps || 0) / 100 : null;
+}
+
+const ZONE_C = ['var(--rule)', 'var(--soft-primary)', 'var(--primary)', 'var(--kcal)', 'var(--red)'];
+/** A saved workout's Output, load, volumes, heart rate zones, muscles, effort spread and records. */
+function workoutSummary(m) {
+  const stat = (v, l) => h('div', { class: 'stat' }, h('span', { class: 'num', style: { fontSize: '22px' } }, v), h('span', { class: 'label' }, l));
+  const zt = (m.zones || []).reduce((a, b) => a + b, 0);
+  const effMax = Math.max(1, ...m.efforts);
+  const musc = Object.entries(m.muscles || {});
+  return h('div', { class: 'stack' },
+    h('section', { class: 'card', 'aria-label': 'Output' },
+      h('a', { class: 'out-mini', href: '#/train/output', style: { border: 0, padding: 0 } },
+        h('span', { class: 'out-ring', style: { width: '64px', height: '64px' }, role: 'img', 'aria-label': `Output ${m.output}` },
+          h('svg', { viewBox: '0 0 168 168', 'aria-hidden': 'true' }, h('circle', { cx: 84, cy: 84, r: 70, fill: 'none', stroke: 'var(--output-3)', 'stroke-width': 18 }),
+            h('circle', { cx: 84, cy: 84, r: 70, fill: 'none', stroke: 'var(--output)', 'stroke-width': 18, 'stroke-linecap': 'round', 'stroke-dasharray': `${(440 * Math.min(1, m.output / 21)).toFixed(1)} 440`, transform: 'rotate(-90 84 84)' })),
+          h('span', { class: 'out-num' }, h('b', { style: { fontSize: '20px' } }, fmt1(m.output)))),
+        h('span', { class: 'main' }, h('span', { class: 'title', style: { fontWeight: 600 } }, `Output ${fmt1(m.output)}, ${m.band}`),
+          h('span', { class: 'small muted' }, { hr_sets: 'From heart rate and your sets', hr: 'From heart rate', sets: 'From your sets and effort', effort: 'From effort and minutes' }[m.source])),
+        icon('right', 18)),
+      h('div', { class: 'grid-3', style: { borderTop: '1px solid var(--rule)', paddingTop: '12px', rowGap: '12px' } },
+        stat(`${m.minutes} min`, 'time'), stat(m.effort ?? '-', 'effort'), stat(fmt0(m.srpe), 'load'),
+        stat(m.working_sets, 'working sets'), m.volume_kg ? stat(fmt0(toDisplayW(m.volume_kg)), `${wUnit()} weight volume`) : null,
+        m.bw_volume_kg ? stat(fmt0(toDisplayW(m.bw_volume_kg)), `${wUnit()} bodyweight volume`) : null)),
+    zt ? h('section', { class: 'card', 'aria-label': 'Heart rate zones' },
+      h('div', { class: 'card-head' }, h('h2', null, 'Heart rate'), h('span', { class: 'small muted' }, m.avg_hr ? `avg ${m.avg_hr} bpm` : '')),
+      h('div', { class: 'zone-bar', role: 'img', 'aria-label': m.zones.map((z, i) => `zone ${i + 1} ${z} min`).join(', ') }, m.zones.map((z, i) => h('span', { style: { width: `${(z / zt) * 100}%`, background: ZONE_C[i] } }))),
+      h('div', { class: 'legend' }, m.zones.map((z, i) => h('span', null, h('i', { style: { width: '10px', height: '10px', borderRadius: '2px', background: ZONE_C[i] } }), `Z${i + 1} ${z}m`)))) : null,
+    musc.length ? h('section', { class: 'card', 'aria-label': 'Muscles worked' },
+      h('div', { class: 'card-head' }, h('h2', null, 'Muscles worked'), h('a', { class: 'small', href: '#/train/muscles' }, 'This week')),
+      h('div', { class: 'chips' }, musc.map(([k, v]) => h('span', { class: 'chip', 'aria-pressed': String(v >= 3) }, `${k} ${fmt1(v).replace('.0', '')}`)))) : null,
+    m.efforts.some(Boolean) ? h('section', { class: 'card', 'aria-label': 'Set effort' },
+      h('div', { class: 'card-head' }, h('h2', null, 'Set effort'), h('span', { class: 'small muted' }, `${m.efforts.slice(6, 9).reduce((a, b) => a + b, 0)} of ${m.efforts.reduce((a, b) => a + b, 0)} at 7 to 9`)),
+      h('div', { class: 'mini-bars', style: { gridTemplateColumns: 'repeat(10, minmax(0, 1fr))', height: '80px' }, role: 'img', 'aria-label': m.efforts.map((v, i) => `${i + 1}: ${v}`).join(', ') },
+        m.efforts.map((v, i) => h('span', { class: 'mb' }, h('span', { class: 'mb-stack' }, h('span', { style: { height: `${(v / effMax) * 56}px`, background: i >= 6 && i <= 8 ? 'var(--primary)' : 'var(--soft-primary)' } })), h('span', { class: 'tiny muted' }, String(i + 1)))))) : null,
+    m.records.length ? h('section', { class: 'card', 'aria-label': 'Records', style: { gap: '6px' } },
+      h('h2', null, 'Records'),
+      ...m.records.map(r => h('div', { class: 'kv' }, h('span', null, `${r.name}, ${r.what.toLowerCase()}`),
+        h('span', { style: { fontWeight: 600 } }, r.kind === 'kg' ? `${liftDisplay(r.v)} ${wUnit()}` : r.kind === 'height' ? `${toHeightNum(r.v).toFixed(0)} ${heightUnit()}` : `${r.v} reps`)))) : null);
 }

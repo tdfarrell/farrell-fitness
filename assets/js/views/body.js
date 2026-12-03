@@ -95,7 +95,7 @@ async function renderMeasurements(root) {
   root.replaceChildren(loading());
   await loadSummary();
   const { settings, model } = state;
-  const body = await get('body');
+  const [body, grip] = await Promise.all([get('body'), get('measurements', { kind: 'grip' }).catch(() => ({ measurements: [] }))]);
   const refresh = () => renderMeasurements(root);
   const today = todayISO();
   const latest = latestBy(body.measurements.filter(m => PART[m.kind]));
@@ -162,6 +162,7 @@ async function renderMeasurements(root) {
     pageHead('Measurements and photos', 'Body', [h('button', { class: 'btn sm primary', onclick: () => openMeasureSheet({ onDone: refresh }) }, 'Log measurements')]),
     h('div', { class: 'stack' },
       bodySwitch('measure'),
+      h('div', { class: 'row' }, whtrCard(body, settings, refresh), gripCard(grip.measurements, refresh)),
       h('div', { class: 'row' },
         h('div', { class: 'grow-2 stack' }, comp, chartCard),
         h('div', { class: 'grow-3 stack' }, table,
@@ -491,4 +492,53 @@ async function shareComparison(a, b) {
     document.body.append(link); link.click(); link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 5000);
   } catch (e) { if (e?.name !== 'AbortError') toast("Couldn't make the image", 'error'); }
+}
+
+/** Waist to height: under 0.5 is the NICE marker for lower health risk. Exported for tests. */
+export function whtr(waistCm, heightCm) { return waistCm && heightCm ? Math.round((waistCm / heightCm) * 1000) / 1000 : null; }
+
+function whtrCard(body, settings, refresh) {
+  const ht = settings.height_cm;
+  const waists = body.measurements.filter(m => m.kind === 'waist').sort((a, b) => (a.date < b.date ? -1 : 1)).slice(-12);
+  if (!ht) return h('a', { class: 'card grow-2 linkish', href: '#/settings', style: { textDecoration: 'none', color: 'inherit' } }, h('h2', null, 'Waist to height'), h('p', { class: 'note' }, 'Add your height in Settings to see this.'));
+  if (!waists.length) return h('section', { class: 'card grow-2', 'aria-label': 'Waist to height' }, h('h2', null, 'Waist to height'),
+    h('p', { class: 'note' }, 'Log a waist measurement (at the navel) to see your waist-to-height ratio. NICE recommends keeping your waist under half your height.'),
+    h('button', { class: 'btn sm', style: { alignSelf: 'flex-start' }, onclick: () => openMeasureSheet({ onDone: refresh }) }, 'Log measurements'));
+  const vals = waists.map(m => whtr(m.value, ht));
+  const now = vals[vals.length - 1], first = vals[0];
+  const target = ht / 2;
+  const cut = waists[waists.length - 1].value - target;
+  const u = imperial() ? 'in' : 'cm', cv = (cm) => (imperial() ? cm / 2.54 : cm);
+  const lo = Math.min(0.47, ...vals) - 0.01, hi = Math.max(0.56, ...vals) + 0.01;
+  const W = 358, H = 130, Y = (v) => 8 + ((hi - v) / (hi - lo)) * 110, X = (i) => 40 + i * ((W - 50) / Math.max(1, vals.length - 1));
+  const svg = h('svg', { class: 'chart', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `Waist to height ${vals.length > 1 ? `from ${first.toFixed(2)} to ` : ''}${now.toFixed(2)}. The 0.5 line marks lower risk.` },
+    h('rect', { x: 32, y: Y(0.5), width: W - 32, height: Y(lo) - Y(0.5), fill: 'var(--tint-green, #E6F3EC)' }),
+    h('line', { x1: 32, x2: W, y1: Y(0.5), y2: Y(0.5), stroke: 'var(--green)', 'stroke-width': 2, 'stroke-dasharray': '6 4' }),
+    h('text', { x: 0, y: Y(0.5) + 4 }, '0.50'), h('text', { x: 0, y: Y(0.55) + 4 }, '0.55'),
+    vals.length > 1 ? h('polyline', { points: vals.map((v, i) => `${X(i)},${Y(v)}`).join(' '), fill: 'none', stroke: 'var(--primary)', 'stroke-width': 2.5, 'stroke-linejoin': 'round' }) : null,
+    ...vals.map((v, i) => h('circle', { cx: X(i), cy: Y(v), r: 4, fill: 'var(--primary)' })));
+  return h('section', { class: 'card grow-2', 'aria-label': 'Waist to height' },
+    h('div', { class: 'card-head', style: { alignItems: 'flex-end' } },
+      h('span', { class: 'stat' }, h('span', { class: 'label' }, 'Waist to height'), h('span', { class: 'num', style: { fontSize: '40px', color: 'var(--primary)' } }, now.toFixed(2))),
+      h('span', { class: 'small muted', style: { textAlign: 'right' } }, `Waist ${fmt1(cv(waists[waists.length - 1].value))} ${u}, height ${fmt0(cv(ht))} ${u}`,
+        vals.length > 1 && Math.abs(now - first) >= 0.005 ? h('b', { style: { display: 'block', color: now < first ? 'var(--green)' : 'var(--warn-ink)' } }, `${now < first ? 'down' : 'up'} from ${first.toFixed(2)}`) : null)),
+    svg,
+    h('p', { class: 'small muted', style: { margin: 0 } }, cut > 0 ? `NICE recommends keeping your waist under half your height. A waist of ${fmt0(cv(target))} ${u} gets you there, about ${fmt1(cv(cut))} ${u} to go.` : 'Under half your height: the range NICE links with lower health risk.'));
+}
+
+function gripCard(list, refresh) {
+  const sorted = [...list].sort((a, b) => (a.date < b.date ? -1 : 1));
+  const best = (m) => Math.max(m.value, m.value2 || 0);
+  const last = sorted[sorted.length - 1];
+  const max = Math.max(60, ...sorted.map(best));
+  return h('section', { class: 'card grow-2', 'aria-label': 'Grip strength' },
+    h('div', { class: 'card-head', style: { alignItems: 'flex-end' } },
+      h('span', { class: 'stat' }, h('span', { class: 'label' }, 'Grip strength, best hand'), h('span', { class: 'num', style: { fontSize: '40px', color: 'var(--primary)' } }, last ? fmt0(toDisplayW(best(last))) : '-', h('span', { class: 'unit' }, ` ${wUnit()}`))),
+      last ? h('span', { class: 'small muted', style: { textAlign: 'right' } }, `Left ${fmt0(toDisplayW(last.value))}${last.value2 ? `, right ${fmt0(toDisplayW(last.value2))}` : ''}`, h('br'), shortDate(last.date)) : null),
+    sorted.length ? h('div', { class: 'stack', style: { gap: '8px' }, role: 'img', 'aria-label': sorted.slice(-4).map(m => `${shortDate(m.date)} ${fmt0(toDisplayW(best(m)))} ${wUnit()}`).join(', ') },
+      ...sorted.slice(-4).map(m => h('div', { class: 'musc-row', style: { gridTemplateColumns: '70px minmax(0, 1fr) 56px' } }, h('span', { class: 'small muted' }, new Date(m.date + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })),
+        h('span', { class: 'musc-track' }, h('span', { class: 'musc-fill', style: { width: `${(best(m) / max) * 100}%`, background: 'var(--primary)' } })),
+        h('span', { class: 'num small', style: { textAlign: 'right' } }, `${fmt0(toDisplayW(best(m)))} ${wUnit()}`))))
+      : h('p', { class: 'note small' }, 'A hand dynamometer reading. In large studies, stronger grip goes with lower risk of illness later in life.'),
+    h('a', { class: 'btn', href: '#/train/benchmark', style: { alignSelf: 'flex-start' } }, 'Log a reading on Benchmark day'));
 }

@@ -23,6 +23,7 @@ require __DIR__ . '/lib/sync.php';
 require __DIR__ . '/lib/applehealth.php';
 require __DIR__ . '/lib/daytime.php';
 require __DIR__ . '/lib/records.php';
+require __DIR__ . '/lib/output.php';
 require __DIR__ . '/lib/report.php';
 require __DIR__ . '/lib/nutrition.php';
 require __DIR__ . '/lib/seed.php';
@@ -131,6 +132,7 @@ function route_settings(int $uid, string $m) {
 function entry_out(array $e): array {
     foreach (['id', 'food_id'] as $k) $e[$k] = $e[$k] === null ? null : (int) $e[$k];
     foreach (['grams', 'quantity', 'kcal', 'protein', 'carbs', 'fat', 'fiber'] as $k) $e[$k] = $e[$k] === null ? null : (float) $e[$k];
+    $e['upf'] = isset($e['upf']) && $e['upf'] !== null ? (float) $e['upf'] : null;
     $e['micros'] = !empty($e['micros']) ? json_decode($e['micros'], true) : null;
     unset($e['user_id']);
     return $e;
@@ -183,6 +185,7 @@ function route_diary_add(int $uid, string $m) {
         'carbs' => round($f['carbs'] * $k, 1), 'fat' => round($f['fat'] * $k, 1),
         'fiber' => $f['fiber'] === null ? null : round($f['fiber'] * $k, 1),
         'micros' => entry_micros($f, $grams),
+        'upf' => isset($f['upf']) && $f['upf'] !== null ? (float) $f['upf'] : null,
         'created_at' => time(),
     ]);
     q('UPDATE foods SET use_count = use_count + 1, last_used_at = ? WHERE id = ?', [time(), $f['id']]);

@@ -23,7 +23,7 @@ export async function render(root) {
   const avgRec = recent7.length ? recent7.reduce((a, b) => a + b, 0) / recent7.length : null;
 
   const healthOn = hasHealth(days.slice(-30));
-  const [workoutsRes, hb, meds, jr, drinks, plan, daytime, extra, diary] = await Promise.all([
+  const [workoutsRes, hb, meds, jr, drinks, plan, daytime, extra, diary, out7] = await Promise.all([
     get('workouts', { from: days[Math.max(0, days.length - 14)].date, to: today }).catch(() => ({ workouts: [], whoop: [] })),
     get('habits', { date: today, days: 7 }).catch(() => null),
     get('health/items', { date: today }).catch(() => null),
@@ -33,6 +33,7 @@ export async function render(root) {
     loadDaytime().catch(() => null),
     get('insights/data', { from: days[Math.max(0, days.length - 91)].date, to: today }).catch(() => null),
     get('diary', { date: today }).catch(() => null),
+    get('output', { from: days[Math.max(0, days.length - 7)].date, to: today }).catch(() => null),
   ]);
   const s28 = model.series.slice(-28);
   const s56 = model.series.slice(-56);
@@ -183,6 +184,7 @@ export async function render(root) {
     },
   }) : null;
 
+  const plannedToday = plan?.occurrences || [];
   // Activity from Apple Health: steps against your floor, active energy, exercise minutes, resting heart rate.
   const ah = tday.ah || {};
   const floor = stepFloor(settings);
@@ -204,6 +206,7 @@ export async function render(root) {
       statBox(ah.active_kcal != null ? fmt0(ah.active_kcal) : '-', 'Active kcal'),
       statBox(ah.exercise_min != null ? `${fmt0(ah.exercise_min)} min` : '-', 'Exercise'),
       statBox(ah.rhr != null ? `${fmt0(ah.rhr)} bpm` : '-', rhrDelta ? `Resting HR, ${rhrDelta > 0 ? '+' : '−'}${Math.abs(rhrDelta)}` : 'Resting HR')),
+    outputRow(out7, plannedToday),
     avg7 != null && avg7 < floor ? h('a', { class: 'callout warn', href: '#/insights/expenditure' },
       icon('torch', 18),
       h('span', { class: 'main small inline' }, 'Your 7-day step average is ', h('b', null, fmt0(avg7)), `, under your floor${state.phase?.type === 'lose' ? ' for this fat-loss phase' : ''}.`,
@@ -309,4 +312,23 @@ export function guessMeal(settings) {
   const hr = new Date().getHours();
   const idx = hr < 10 ? 0 : hr < 15 ? 1 : hr < 21 ? 2 : 3;
   return meals[Math.min(idx, meals.length - 1)];
+}
+
+/** Output so far today, and what a planned session should add. */
+function outputRow(o, planned) {
+  if (!o?.days?.length) return null;
+  const d = o.days[o.days.length - 1];
+  const past = o.days.slice(0, -1).filter(x => x.load > 0);
+  const avg = past.length ? past.reduce((a, x) => a + x.output, 0) / past.length : null;
+  const band = (v) => (v < 10 ? 'Light' : v < 14 ? 'Moderate' : v < 18 ? 'Hard' : 'All out');
+  const next = planned.find(p => !p.done && p.kind !== 'stretch');
+  const C = 2 * Math.PI * 21;
+  return h('a', { class: 'out-mini', href: '#/train/output', 'aria-label': `Output so far ${fmt1(d.output)}, ${band(d.output)}. Open Output.` },
+    h('svg', { width: 52, height: 52, viewBox: '0 0 52 52', 'aria-hidden': 'true', style: { flex: 'none' } },
+      h('circle', { cx: 26, cy: 26, r: 21, fill: 'none', stroke: 'var(--output-3)', 'stroke-width': 7 }),
+      h('circle', { cx: 26, cy: 26, r: 21, fill: 'none', stroke: 'var(--output)', 'stroke-width': 7, 'stroke-linecap': 'round', 'stroke-dasharray': `${(C * Math.min(1, d.output / 21)).toFixed(1)} ${C.toFixed(1)}`, transform: 'rotate(-90 26 26)' }),
+      h('text', { x: 26, y: 31, 'text-anchor': 'middle', style: 'font: 700 16px var(--display); fill: var(--ink)' }, fmt1(d.output))),
+    h('span', { class: 'main' }, h('span', { style: { fontWeight: 600 } }, `Output so far, ${band(d.output)}`),
+      h('span', { class: 'small muted' }, [next ? `${next.title || 'Your session'} is still to come.` : null, avg != null ? `7-day average ${fmt1(avg)}.` : null].filter(Boolean).join(' '))),
+    icon('right', 18));
 }

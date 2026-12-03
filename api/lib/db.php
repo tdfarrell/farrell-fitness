@@ -8,6 +8,8 @@ function config(): array {
         if (!file_exists($path)) {
             throw new RuntimeException('Not installed: api/config.php is missing. Open /install.php.');
         }
+        // The test server swaps config files mid-run; don't let the opcode cache hand back the old one.
+        if (PHP_SAPI === 'cli-server' && function_exists('opcache_invalidate')) @opcache_invalidate($path, true);
         $cfg = require $path;
         date_default_timezone_set($cfg['timezone'] ?? 'UTC');
     }
@@ -528,7 +530,7 @@ function schema_sql(string $driver): array {
 }
 
 // Bump when the schema changes. Existing databases are brought up to date on the next request.
-const SCHEMA_VERSION = 10;
+const SCHEMA_VERSION = 11;
 
 /** Columns added after the first release: [table, column, type]. */
 function added_columns(): array {
@@ -593,6 +595,10 @@ function added_columns(): array {
         ['workout_sets', 'block', 'VARCHAR(4)'],
         ['workouts', 'blocks', 'TEXT'],
         ['cardio', 'detail', 'TEXT'],
+        // Version 11: how much of a food is ultra-processed (NOVA group 4 from Open Food Facts = 1, groups
+        // 1 to 3 = 0, a recipe = the calorie-weighted share of its ingredients, unknown = null).
+        ['foods', 'upf', 'DOUBLE'],
+        ['diary_entries', 'upf', 'DOUBLE'],
     ];
 }
 

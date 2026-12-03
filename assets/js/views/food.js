@@ -13,6 +13,7 @@ export async function render(root, params) {
   // #/food is the overview; #/food/diary is today's log; #/food/YYYY-MM-DD is that day's log.
   if (!params[0]) return (await import('./foodhome.js')).render(root);
   if (params[0] === 'nutrients') return (await import('./micros.js')).render(root, params.slice(1));
+  if (params[0] === 'processing') return (await import('./processing.js')).render(root);
   const date = /^\d{4}-\d{2}-\d{2}$/.test(params[0] || '') ? params[0] : todayISO();
   await loadSummary();
   const { targets, settings } = state;
@@ -354,6 +355,7 @@ export function openFoodEditor({ food = null, barcode = null, onSaved } = {}) {
         sodium: Number.isNaN(val(f, 'cf-sodium')) ? null : val(f, 'cf-sodium') * k,
         micros: Object.fromEntries(EXTRA.map(([key]) => [key, val(f, 'cf-' + key)]).filter(([, v]) => !Number.isNaN(v)).map(([key, v]) => [key, v * k])),
         portions: [{ label: f.querySelector('#cf-label').value || '1 serving', grams }],
+        upf: { yes: 1, no: 0 }[f.querySelector('#cf-upf').value] ?? null,
       } };
       try {
         const r = await post('foods/save', body);
@@ -371,6 +373,9 @@ export function openFoodEditor({ food = null, barcode = null, onSaved } = {}) {
       h('div', { class: 'grid-2' }, numField('Calories', 'cf-kcal', String(per('kcal'))), numField('Protein (g)', 'cf-p', String(per('protein')))),
       h('div', { class: 'grid-2' }, numField('Carbs (g)', 'cf-c', String(per('carbs'))), numField('Fat (g)', 'cf-f', String(per('fat')))),
       numField('Fiber (g, optional)', 'cf-fib', food?.fiber != null ? String(per('fiber')) : ''),
+      h('label', { class: 'field', for: 'cf-upf' }, 'Ultra-processed?',
+        h('select', { id: 'cf-upf' }, [['', "Don't know"], ['yes', 'Yes: factory-made with additives or ingredients you wouldn\'t cook with'], ['no', 'No: whole or lightly processed']].map(([v, l]) =>
+          h('option', { value: v, selected: (food?.upf == null ? '' : food.upf >= 0.5 ? 'yes' : 'no') === v }, l)))),
       h('details', { class: 'more-nutrients', open: !!(food?.sodium != null || food?.sugar != null || (food?.micros && Object.keys(food.micros).length)) },
         h('summary', null, 'More nutrients (optional)'),
         h('div', { class: 'grid-2', style: { marginTop: '10px' } },

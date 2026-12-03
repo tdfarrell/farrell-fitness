@@ -24,14 +24,20 @@ export async function render(root) {
   const schFrom = [month, ws0].sort()[0];
   const monthEnd = addDays(addMonths(month, 1), -1);
   const schTo = [monthEnd, addDays(today, 28)].sort()[1];
-  const [data, stats, rt, sch, st, day] = await Promise.all([
+  const [data, stats, rt, sch, st, day, ana] = await Promise.all([
     get('insights/data', { from, to: today }),
     get('training/stats', { from: addDays(today, -84) }),
     get('routines'),
     loadSchedule(schFrom, schTo).catch(() => ({ schedule: [], occurrences: [] })),
     get('stretch').catch(() => ({ routines: [] })),
     loadDaytime().catch(() => null),
+    get('training/analytics').catch(() => null),
   ]);
+  // Expected Output for a routine: the median of its last four sessions.
+  const expected = (name) => {
+    const v = (ana?.sessions || []).filter(x => x.name === name).slice(-4).map(x => x.output).sort((a, b) => a - b);
+    return v.length ? v[Math.floor(v.length / 2)] : null;
+  };
   const occs = sch.occurrences;
   const stretchName = Object.fromEntries(st.routines.map(r => [r.id, r.name]));
   const upcoming = occs.filter(o => !o.done && o.date >= today);
@@ -74,6 +80,7 @@ export async function render(root) {
         h('span', { class: 'tiny on-deep-muted' }, 'recovery')) : null),
     recovery != null && recovery < 34 && nextOcc.date === today ? h('p', { class: 'small on-deep-muted' }, 'Recovery is low today. A lighter session, or moving this one, may suit you better.') : null,
     fatigue && nextOcc.date === today ? h('p', { class: 'small on-deep-muted fatigue-note' }, h('span', { class: 'fn-dot', 'aria-hidden': 'true' }), fatigue) : null,
+    expectRow(expected(occTitle(nextOcc)), ana),
     h('div', { class: 'next-actions three' },
       h('a', { class: 'btn kcal', href: startHref(nextOcc) }, 'Start'),
       h('button', { class: 'btn outline-light', onclick: () => moveSheet(nextOcc, refresh) }, 'Move'),
@@ -91,6 +98,7 @@ export async function render(root) {
         h('span', { class: 'tiny on-deep-muted' }, 'recovery')) : null),
     recovery != null && recovery < 34 ? h('p', { class: 'small on-deep-muted' }, 'Recovery is low today. A lighter session or a walk may suit you better.') : null,
     fatigue ? h('p', { class: 'small on-deep-muted fatigue-note' }, h('span', { class: 'fn-dot', 'aria-hidden': 'true' }), fatigue) : null,
+    expectRow(expected(next.name), ana),
     h('div', { class: 'next-actions' },
       h('a', { class: 'btn kcal', href: `#/train/new?routine=${next.id}` }, `Start ${next.name}`),
       h('button', { class: 'btn outline-light', onclick: () => pickRoutine(routines) }, 'Other routine')))
@@ -156,11 +164,13 @@ export async function render(root) {
     sessions: { values: sessionsByWeek, fmt: fmt0, label: 'Sessions per week (lifting and cardio)', avg: (v) => `Average ${fmt1(mean(v))} sessions a week` },
     distance: { values: weeks.map(w => toDist(w.distance_m)), fmt: (v) => fmt1(v), label: `${distUnit()} per week`, avg: (v) => `Average ${fmt1(mean(v))} ${distUnit()} a week` },
     strain: { values: strainByWeek, fmt: fmt1, label: 'Average WHOOP day strain', avg: (v) => (mean(v) == null ? 'Connect WHOOP to see strain' : `Average day strain ${fmt1(mean(v))}`) },
+    output: { values: weeks.map(w => mean((ana?.output || []).filter(d => d.date >= w.week && d.date < addDays(w.week, 7) && d.date <= today).map(d => d.output))), fmt: fmt1, label: 'Average day Output', avg: (v) => `Average day Output ${fmt1(mean(v) ?? 0)}` },
+    load: { values: weeks.map(w => ana?.load?.weeks?.find(x => x.week === w.week)?.load ?? 0), fmt: fmt0, label: 'Weekly session load', avg: (v) => `Average load ${fmt0(mean(v) ?? 0)} a week` },
   }[measure];
   const trendCard = h('section', { class: 'card', 'aria-label': 'Last 12 weeks' },
     h('div', { class: 'card-head', style: { alignItems: 'center' } }, h('h2', null, '12 weeks'),
       h('div', { class: 'segmented', role: 'tablist', 'aria-label': 'Measure' },
-        [['volume', 'Volume'], ['sessions', 'Sessions'], ['distance', 'Distance'], ...(whoopOn() ? [['strain', 'Strain']] : [])].map(([k, l]) =>
+        [['volume', 'Volume'], ['output', 'Output'], ['load', 'Load'], ['sessions', 'Sessions'], ...(whoopOn() ? [['strain', 'Strain']] : [])].map(([k, l]) =>
           h('button', { role: 'tab', 'aria-selected': String(measure === k), onclick: () => { measure = k; refresh(); } }, l)))),
     !series.values.some(v => v) ? h('p', { class: 'note' }, measure === 'strain' ? 'Connect WHOOP to see weekly strain.' : 'Log workouts and cardio and your weekly trend shows up here.') : chart({ n: weeks.length, w: 640, h: 170, yMin: 0, bars: [{ values: series.values, colorFn: (v, i) => (i === weeks.length - 1 ? 'var(--kcal)' : 'var(--lift)') }],
       xLabels: dateTicks(weeks.map(w => w.week), 3), yFormat: series.fmt, label: `${series.label} for 12 weeks: ${series.values.map(v => (v == null ? 'none' : series.fmt(v))).join(', ')}` }),
@@ -232,7 +242,7 @@ export async function render(root) {
     h('div', { class: 'stack' },
       trainSwitch('overview'),
       h('div', { class: 'row' },
-        h('div', { class: 'grow-3 stack' }, nextCard, fatigueCard(day), strengthCard(day), activeCard(day), weekCard, comingCard, trendCard),
+        h('div', { class: 'grow-3 stack' }, nextCard, analyticsCard(ana), fatigueCard(day), strengthCard(day), activeCard(day), weekCard, comingCard, trendCard),
         h('div', { class: 'grow-2 stack' }, calendar, recent, records))));
 }
 
@@ -254,7 +264,7 @@ function fatigueCard(day) {
   const watch = r.elevated || st.length > 0;
   const lo = Math.min(...vals.filter(v => v != null), r.normal?.low ?? 99) - 3, hi = Math.max(...vals.filter(v => v != null), r.normal?.high ?? 0) + 3;
   const W = 358, H = 120, Y = (v) => 8 + ((hi - v) / (hi - lo)) * 96, X = (i) => 32 + i * ((W - 40) / (vals.length - 1));
-  const svg = h('svg', { class: 'chart', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `Resting heart rate over 30 days${r.normal ? `, your normal ${r.normal.low} to ${r.normal.high}` : ''}, now ${fmt0(r.now)}` });
+  const svg = h('svg', { class: 'chart', style: 'max-width: 560px', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `Resting heart rate over 30 days${r.normal ? `, your normal ${r.normal.low} to ${r.normal.high}` : ''}, now ${fmt0(r.now)}` });
   if (r.normal) {
     svg.append(h('rect', { x: 32, y: Y(r.normal.high), width: W - 40, height: Y(r.normal.low) - Y(r.normal.high), fill: 'var(--tint-primary)', rx: 4 }));
     svg.append(h('text', { x: W - 10, y: Y(r.normal.low) + 13, 'text-anchor': 'end' }, 'your normal'));
@@ -352,4 +362,35 @@ function daySheet(iso, x) {
         : h('p', { class: 'note' }, 'Rest day. Nothing logged.'),
       iso === todayISO() ? h('a', { class: 'btn primary block', href: '#/train/new', onclick: () => s.close() }, 'Start a workout') : null),
   });
+}
+
+function expectRow(v, ana) {
+  if (v == null) return null;
+  const wk = (ana?.output || []).slice(-7).filter(d => d.output > 0);
+  return h('a', { class: 'expect-row', href: '#/train/output' },
+    h('span', { class: 'stat' }, h('span', { class: 'tiny on-deep-muted' }, 'Expected Output'), h('span', { style: { fontWeight: 600 } }, `About ${Math.round(v)}, ${v < 10 ? 'Light' : v < 14 ? 'Moderate' : v < 18 ? 'Hard' : 'All out'}`)),
+    wk.length ? h('span', { class: 'stat', style: { alignItems: 'flex-end' } }, h('span', { class: 'tiny on-deep-muted' }, 'Last 7 days'), h('span', { style: { fontWeight: 600 } }, `Avg ${fmt1(wk.reduce((a, d) => a + d.output, 0) / wk.length)}`)) : null);
+}
+
+/** Links into Output and the training analytics, each with its headline number. */
+function analyticsCard(a) {
+  if (!a) return null;
+  const today = a.output[a.output.length - 1];
+  const under = a.muscles.list.filter(m => m.sets < 10 && ['Back', 'Chest', 'Quads', 'Glutes', 'Shoulders', 'Hamstrings'].includes(m.muscle)).length;
+  const E = a.endurance, tot = E.easy + E.moderate + E.hard;
+  const L = a.load;
+  const chg = L.prev_week_load ? Math.round((L.week_load / L.prev_week_load - 1) * 100) : null;
+  const row = (href, title, sub, val) => h('a', { class: 'list-row linkish', href },
+    h('div', { class: 'main' }, h('span', { class: 'title' }, title), h('span', { class: 'small muted' }, sub)),
+    val ? h('span', { class: 'num', style: { fontSize: '18px' } }, val) : null, icon('right', 18));
+  return h('section', { class: 'card ana-links', 'aria-label': 'Training analytics', style: { gap: 0 } },
+    h('h2', { style: { marginBottom: '4px' } }, 'Analytics'),
+    h('div', { class: 'list' },
+      row('#/train/output', 'Output', `Today ${fmt1(today?.output || 0)}, ${today?.band || 'Light'}`, null),
+      row('#/train/load', 'Training load', `Last week ${fmt0(L.week_load)}${chg != null ? `, ${chg >= 0 ? '+' : '−'}${Math.abs(chg)}%` : ''}${L.weeks.some(w => w.jump) ? ', a jump flagged' : ''}`, null),
+      row('#/train/muscles', 'Muscles', under ? `${under} under 10 sets last week` : 'All main muscles 10+ sets', null),
+      row('#/train/next', 'Next steps', `${a.next.ready.length} ready to move up, ${a.next.stalled.length} stalled`, null),
+      tot ? row('#/train/endurance', 'Endurance', `${Math.round((E.easy / tot) * 100)}% easy, last 4 weeks`, null) : null,
+      row('#/train/benchmark', 'Benchmark day', 'Grip, push-ups, plank, 5 km, box jump', null),
+      row('#/train/records', 'Records', 'Every kind, from lifts to rounds', null)));
 }

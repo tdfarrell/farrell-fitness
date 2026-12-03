@@ -261,3 +261,36 @@ function route_insights_daytime(int $uid, string $m) {
         'fitness' => ['vo2' => array_map(fn($d, $v) => ['date' => $d, 'value' => $v], array_keys($vo2), array_values($vo2)), 'cardio_weeks' => $cardioWeeks, 'hrr' => $hrrList],
     ];
 }
+
+/**
+ * GET food/processing: the share of calories from ultra-processed food over the last 7 finished days,
+ * by day, against the 4 weeks before, with the foods that contribute most. Entries with an unknown
+ * processing level are left out of the share; coverage says how much of what you ate is known.
+ */
+function route_food_processing(int $uid, string $m) {
+    $today = today();
+    $from7 = date('Y-m-d', strtotime("$today -7 days"));
+    $from35 = date('Y-m-d', strtotime("$today -35 days"));
+    $rows = q_all('SELECT e.date, e.name, e.kcal, e.upf FROM diary_entries e LEFT JOIN days d ON d.user_id = e.user_id AND d.date = e.date
+        WHERE e.user_id = ? AND e.date BETWEEN ? AND ? AND e.date < ? AND COALESCE(d.status, \'auto\') <> \'exclude\'', [$uid, $from35, $today, $today]);
+    $agg = function ($rs) {
+        $known = 0; $up = 0; $all = 0;
+        foreach ($rs as $r) { $k = (float) $r['kcal']; $all += $k; if ($r['upf'] !== null) { $known += $k; $up += $k * (float) $r['upf']; } }
+        return ['share' => $known > 0 ? round($up / $known * 100) : null, 'coverage' => $all > 0 ? round($known / $all * 100) : null, 'kcal' => round($up)];
+    };
+    $recent = array_filter($rows, fn($r) => $r['date'] >= $from7);
+    $before = array_filter($rows, fn($r) => $r['date'] < $from7);
+    $days = [];
+    for ($d = $from7; $d < $today; $d = date('Y-m-d', strtotime("$d 12:00 +1 day"))) $days[] = ['date' => $d] + $agg(array_filter($recent, fn($r) => $r['date'] === $d));
+    $top = [];
+    foreach ($recent as $r) if ($r['upf'] !== null && (float) $r['upf'] > 0) {
+        $k = mb_strtolower($r['name']);
+        $top[$k] ??= ['name' => $r['name'], 'kcal' => 0, 'times' => 0, 'days' => []];
+        $top[$k]['kcal'] += (float) $r['kcal'] * (float) $r['upf']; $top[$k]['times']++; $top[$k]['days'][$r['date']] = true;
+    }
+    usort($top, fn($a, $b) => $b['kcal'] <=> $a['kcal']);
+    $top = array_map(fn($t) => ['name' => $t['name'], 'kcal' => round($t['kcal']), 'times' => $t['times'], 'weekend' => count(array_filter(array_keys($t['days']), fn($d) => (int) date('N', strtotime($d)) >= 6)) > 0], array_slice($top, 0, 5));
+    $wk = array_filter($recent, fn($r) => (int) date('N', strtotime($r['date'])) <= 5);
+    $we = array_filter($recent, fn($r) => (int) date('N', strtotime($r['date'])) >= 6);
+    return ['week' => $agg($recent), 'before' => $agg($before), 'days' => $days, 'top' => $top, 'weekday' => $agg($wk)['share'], 'weekend' => $agg($we)['share']];
+}

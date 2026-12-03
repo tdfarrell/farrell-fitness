@@ -225,7 +225,7 @@ const TAG = { strong: 'Strong', moderate: 'Moderate', weak: 'Early', watch: 'Wat
  * the fueling and training bundle, and the expenditure model. Sorted strongest first, with
  * heads-up items (Watch) on top. Exported for Today and tests.
  */
-export function computeInsights({ summaryDays, extra, daytime, model, settings, today, phase, proteinTarget }) {
+export function computeInsights({ summaryDays, extra, daytime, model, settings, today, phase, proteinTarget, ana = null, upf = null, waist = null }) {
   const days = buildDays(summaryDays, extra || {}, today);
   const out = findInsights(days);
   const add = (o) => { if (o) out.push(o); };
@@ -371,6 +371,44 @@ export function computeInsights({ summaryDays, extra, daytime, model, settings, 
     }
   }
 
+  // Training analytics: load jumps, next steps, muscles, easy and hard, Output.
+  if (ana) {
+    const jump = [...ana.load.weeks].reverse().slice(0, 4).find(w => w.jump);
+    if (jump) add({ id: 'load_jump', area: 'training', href: '#/train/load', flag: true, strength: 'watch', effect: 0.9,
+      title: `Weekly load jumped ${jump.change_pct}% in the week of ${new Date(jump.week + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}.`,
+      detail: `Fine once; avoid stacking big jumps. Last week was ${ana.load.prev_week_load ? `${Math.round((ana.load.week_load / ana.load.prev_week_load - 1) * 100)}%` : 'steady'}.` });
+    const nx = ana.next;
+    if (nx.ready.length || nx.stalled.length) add({ id: 'next_steps', area: 'training', href: '#/train/next', effect: 0.5, strength: 'strong',
+      title: nx.ready.length ? `${nx.ready.slice(0, 3).map(r => r.name).join(', ')}${nx.ready.length > 3 ? ' and more' : ''} ${nx.ready.length === 1 ? 'is' : 'are'} ready to move up.` : `${nx.stalled.map(r => r.name).join(', ')} ${nx.stalled.length === 1 ? 'has' : 'have'} stalled.`,
+      detail: nx.stalled.length && nx.ready.length ? `${nx.stalled.map(r => r.name).join(', ')} ${nx.stalled.length === 1 ? 'has' : 'have'} stalled for 3+ sessions.` : 'From the top of each rep range.' });
+    const main = ana.muscles.list.filter(m => ['Back', 'Chest', 'Quads', 'Glutes', 'Shoulders', 'Hamstrings', 'Biceps', 'Triceps', 'Calves'].includes(m.muscle));
+    const under = main.filter(m => m.sets < 10 && m.sets > 0);
+    if (main.some(m => m.sets > 0) && under.length) add({ id: 'muscles_under', area: 'training', href: '#/train/muscles', effect: 0.35, strength: 'moderate',
+      title: `${under.map(m => m.muscle).join(', ')} got under 10 sets last week${under.find(m => m.days.length === 1) ? `; ${under.find(m => m.days.length === 1).muscle.toLowerCase()} only once` : ''}.`,
+      detail: `Pull ${fmt0(ana.muscles.pull)} to push ${fmt0(ana.muscles.push)}. Quads ${fmt0(ana.muscles.quads)}, hamstrings ${fmt0(ana.muscles.hams)}.` });
+    const E = ana.endurance, tot = E.easy + E.moderate + E.hard;
+    if (tot >= 60) add({ id: 'easy_hard', area: 'training', href: '#/train/endurance', effect: 0.25, strength: 'moderate',
+      title: `${Math.round((E.easy / tot) * 100)}% of cardio minutes were easy over the last 4 weeks.`,
+      detail: E.pace140.length >= 2 ? `Pace at 140 bpm is ${E.pace140[E.pace140.length - 1].sec_per_km < E.pace140[0].sec_per_km ? 'faster' : 'slower'} than in ${new Date(E.pace140[0].week + 'T12:00:00').toLocaleDateString('en-US', { month: 'long' })}.` : 'From watch heart rate zones, or effort without it.' });
+    const week = ana.output.slice(-8, -1);
+    if (week.some(d => d.output > 0)) add({ id: 'output_week', area: 'training', href: '#/train/output', effect: 0.2, strength: 'weak',
+      title: `Your Output averaged ${fmt1(week.reduce((a, d) => a + d.output, 0) / week.length)} over the last 7 days, with ${week.filter(d => d.output >= 14).length} Hard day${week.filter(d => d.output >= 14).length === 1 ? '' : 's'}${week.some(d => d.output >= 18) ? '' : ' and no All out days'}.`,
+      detail: 'Output is 0 to 21, scaled to your own last 90 days.' });
+  }
+  if (upf?.week?.share != null) {
+    const d = upf.before.share != null ? upf.week.share - upf.before.share : null;
+    add({ id: 'upf', area: 'nutrition', href: '#/food/processing', effect: 0.3, strength: upf.week.coverage >= 60 ? 'moderate' : 'weak',
+      title: `${upf.week.share}% of your calories this week came from ultra-processed food${d != null && Math.abs(d) >= 2 ? `, ${d < 0 ? 'down' : 'up'} from ${upf.before.share}%` : ''}.`,
+      detail: upf.weekend != null && upf.weekday != null && upf.weekend - upf.weekday >= 8 ? `Weekends run about ${fmt0(upf.weekend - upf.weekday)} points higher.${upf.top[0] ? ` ${upf.top[0].name} leads.` : ''}` : upf.top[0] ? `${upf.top[0].name} adds the most.` : 'From Open Food Facts processing levels.' });
+  }
+  if (waist?.length && settings?.height_cm) {
+    const r = waist.map(m => m.value / settings.height_cm);
+    const now = r[r.length - 1], first = r[0];
+    add({ id: 'whtr', area: 'nutrition', href: '#/body', effect: 0.3, strength: r.length >= 4 ? 'strong' : 'weak',
+      title: `Waist to height is ${now.toFixed(2)}${r.length > 1 && Math.abs(now - first) >= 0.005 ? `, ${now < first ? 'down' : 'up'} from ${first.toFixed(2)}` : ''}. Under 0.5 is the NICE marker.`,
+      detail: `${r.length} waist reading${r.length === 1 ? '' : 's'}.${now > 0.5 ? ` About ${fmt0(waist[waist.length - 1].value - settings.height_cm / 2)} cm to go.` : ''}` });
+  }
+
   for (const o of out) o.strength ??= 'weak';
   const rank = (o) => (o.flag ? 9 : STRENGTH_RANK[o.strength] ?? 0);
   return out.sort((a, b) => rank(b) - rank(a) || (b.effect || 0) - (a.effect || 0));
@@ -392,9 +430,10 @@ export async function render(root, params = []) {
   await loadSummary();
   const today = todayISO();
   const from = addDays(today, -span);
-  const [extra, daytime] = await Promise.all([get('insights/data', { from, to: today }), loadDaytime().catch(() => null)]);
+  const [extra, daytime, ana, upf, wm] = await Promise.all([get('insights/data', { from, to: today }), loadDaytime().catch(() => null),
+    get('training/analytics').catch(() => null), get('food/processing').catch(() => null), get('measurements', { kind: 'waist' }).catch(() => ({ measurements: [] }))]);
   const all = computeInsights({ summaryDays: state.summary.days.filter(d => d.date >= from), extra: extra.days, daytime, model: state.model,
-    settings: state.settings, today, phase: state.phase, proteinTarget: state.targets?.protein });
+    settings: state.settings, today, phase: state.phase, proteinTarget: state.targets?.protein, ana, upf, waist: wm.measurements.filter(m => m.date >= addDays(today, -120)) });
   const real = all.filter(i => i.strength !== 'none');
   const featured = real.find(i => i.hero && i.chart) || real.find(i => i.chart) || null;
   const refresh = () => render(root);

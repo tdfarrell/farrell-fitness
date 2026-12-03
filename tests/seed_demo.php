@@ -5,7 +5,9 @@ if (PHP_SAPI !== 'cli') exit;
 require __DIR__ . '/../api/lib/db.php';
 require __DIR__ . '/../api/lib/util.php';
 require __DIR__ . '/../api/lib/backup.php';
+require __DIR__ . '/../api/lib/seed.php';
 config();
+ensure_schema();
 if ((config()['db']['driver'] ?? '') !== 'sqlite') { fwrite(STDERR, "Refusing to seed a non-SQLite database.\n"); exit(1); }
 
 $uid = 1;
@@ -108,5 +110,19 @@ foreach ([36, 29, 22, 15, 8] as $k => $back) {
     db_insert('checkins', ['user_id' => $uid, 'date' => date('Y-m-d', strtotime("-$back days")), 'expenditure' => 2600 + $k * 45, 'trend_kg' => 90.5 - $k * 0.45,
         'kcal' => 2160 + $k * 30, 'protein' => 180, 'carbs' => 205 + $k * 7, 'fat' => 72, 'detail' => null]);
 }
+// Waist every week (down slowly), grip and benchmark tests, processing levels on food, rep ranges.
+q("DELETE FROM measurements WHERE user_id = ? AND (kind IN ('waist', 'grip') OR kind LIKE 'bm_%')", [$uid]);
+for ($w = 0; $w < 10; $w++) db_insert('measurements', ['user_id' => $uid, 'date' => date('Y-m-d', strtotime("-" . (63 - $w * 7) . " days")), 'kind' => 'waist', 'value' => round(99.5 - $w * 0.55, 1), 'value2' => null, 'note' => null]);
+foreach ([[84, 49, 47, 28, 105, 1685, 76], [0, 52, 50, 34, 118, 1640, 81]] as [$ago, $r, $l, $pu, $pl, $k5, $bj]) {
+    $d = date('Y-m-d', strtotime("-$ago days"));
+    db_insert('measurements', ['user_id' => $uid, 'date' => $d, 'kind' => 'grip', 'value' => $l, 'value2' => $r, 'note' => null]);
+    foreach (['bm_pushups' => $pu, 'bm_plank' => $pl, 'bm_5k' => $k5, 'bm_boxjump' => $bj] as $k => $v) db_insert('measurements', ['user_id' => $uid, 'date' => $d, 'kind' => $k, 'value' => $v, 'value2' => null, 'note' => null]);
+}
+q("UPDATE diary_entries SET upf = 0 WHERE user_id = ?", [$uid]);
+foreach (q_all("SELECT id, date, meal FROM diary_entries WHERE user_id = ?", [$uid]) as $e) {
+    $we = (int) date('N', strtotime($e['date'])) >= 6;
+    if ($e['meal'] === 'Snacks' || ($we && $e['meal'] === 'Dinner') || mt_rand(1, 100) <= 12) q('UPDATE diary_entries SET upf = 1, name = ? WHERE id = ?', [$e['meal'] === 'Snacks' ? 'Protein bar' : ($we ? 'Takeout pizza' : 'Packaged bagel'), $e['id']]);
+}
+q("UPDATE exercises SET rep_lo = 8, rep_hi = 12 WHERE user_id = ? AND name IN ('Overhead press', 'Lat pulldown', 'Leg extension')", [$uid]);
 db_meta_set('health_sync_' . $uid, (string) (time() - 1800));
 echo "Seeded $days days of sample data.\n";
