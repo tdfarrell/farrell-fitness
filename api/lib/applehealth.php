@@ -74,7 +74,8 @@ function route_sync_health(): array {
         $acc = [];
         foreach ($vals as $i => $raw) {
             $n = loose_number($raw);
-            if ($n === null || $n < $lo || $n > $hi) continue;
+            // Zeros are the Shortcut's filler for days without data (Fill Missing), never a real reading.
+            if ($n === null || $n <= 0 || $n < $lo || $n > $hi) continue;
             $t = isset($dates[$i]) ? shortcut_time($dates[$i]) : (count($vals) === 1 ? time() : null);
             if ($t === null) continue;
             $d = date('Y-m-d', $t);

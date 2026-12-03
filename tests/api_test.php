@@ -729,6 +729,9 @@ $iso = fn($d) => date('Y-m-d\TH:i:sP', strtotime("$d 00:00"));
 [$st, $r] = api('sync/health', ['key' => $hkey, 'steps' => "10,450\n4,800", 'steps_dates' => $iso($yday) . "\n" . $iso($today)], [], ['anonymous' => true]);
 check($st === 200 && (int) q_val('SELECT steps FROM health_daily WHERE user_id = 1 AND date = ?', [$yday]) === 10450
     && (int) q_val('SELECT steps FROM health_daily WHERE user_id = 1 AND date = ?', [$today]) === 4800, 'the ready-made shortcut format: ISO dates and "10,450"');
+[$st, $r] = api('sync/health', ['key' => $hkey, 'steps' => "0\n4,800", 'steps_dates' => $iso($yday) . "\n" . $iso($today),
+    'hr' => "0\n0", 'hr_dates' => $iso($yday) . "\n" . $iso($today)], [], ['anonymous' => true]);
+check($st === 200 && (int) q_val('SELECT steps FROM health_daily WHERE user_id = 1 AND date = ?', [$yday]) === 10450, 'filler zeros (Fill Missing) never overwrite a real day');
 [$st] = api('sync/health', ['key' => 'ffs_wrong', 'steps' => '1'], [], ['anonymous' => true]);
 [$st2] = api('sync/health', ['key' => $hkey], [], ['anonymous' => true]);
 check($st === 401 && $st2 === 400, 'Apple Health sync needs the key and something to save');
