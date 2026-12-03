@@ -30,7 +30,10 @@ function route_sync_revoke(int $uid, string $m) {
 function loose_number($v): ?float {
     if (is_int($v) || is_float($v)) return (float) $v;
     if (!is_string($v)) return null;
-    $v = str_replace(',', '.', trim($v));
+    $v = trim(str_replace(["\u{202F}", "\u{00A0}", ' '], '', $v));
+    // "8,532" or "8,532.5" is a thousands separator; a lone "72,5" is a decimal comma.
+    if (preg_match('/^-?\d{1,3}(,\d{3})+(\.\d+)?/', $v)) $v = str_replace(',', '', $v);
+    else $v = str_replace(',', '.', $v);
     return preg_match('/-?\d+(\.\d+)?/', $v, $m) ? (float) $m[0] : null;
 }
 

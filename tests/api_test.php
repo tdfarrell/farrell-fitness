@@ -724,6 +724,11 @@ check((int) $row['steps'] === 10450 && (float) $row['active_kcal'] == 620 && (fl
 check((int) q_val('SELECT bpm FROM hr_minutes WHERE user_id = 1 AND ts = ?', [strtotime("$yday 07:00")]) === 125, 'heart rate readings in the same minute are averaged');
 [$st, $r] = api('sync/health', ['key' => $hkey, 'steps' => '4800', 'steps_dates' => "$d0 at 12:00 AM"], [], ['anonymous' => true]);
 check($st === 200 && (int) q_val('SELECT steps FROM health_daily WHERE user_id = 1 AND date = ?', [$today]) === 4800, 'a later sync replaces the day, not adds to it');
+// What the ready-made Farrell Health shortcut sends: ISO dates with an offset, numbers with thousands separators.
+$iso = fn($d) => date('Y-m-d\TH:i:sP', strtotime("$d 00:00"));
+[$st, $r] = api('sync/health', ['key' => $hkey, 'steps' => "10,450\n4,800", 'steps_dates' => $iso($yday) . "\n" . $iso($today)], [], ['anonymous' => true]);
+check($st === 200 && (int) q_val('SELECT steps FROM health_daily WHERE user_id = 1 AND date = ?', [$yday]) === 10450
+    && (int) q_val('SELECT steps FROM health_daily WHERE user_id = 1 AND date = ?', [$today]) === 4800, 'the ready-made shortcut format: ISO dates and "10,450"');
 [$st] = api('sync/health', ['key' => 'ffs_wrong', 'steps' => '1'], [], ['anonymous' => true]);
 [$st2] = api('sync/health', ['key' => $hkey], [], ['anonymous' => true]);
 check($st === 401 && $st2 === 400, 'Apple Health sync needs the key and something to save');
