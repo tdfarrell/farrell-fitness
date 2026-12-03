@@ -133,7 +133,8 @@ function route_sync_health(): array {
         } catch (HttpError $e) { $out['weight_error'] = $e->getMessage(); }
     }
 
-    if (!$out['days'] && !$out['heart_rate_minutes'] && !$weightMsg) fail(400, 'Nothing to save. Check that the Shortcut sends steps, steps_dates and the other fields.');
+    $out['received'] = health_received();
+    if (!$out['days'] && !$out['heart_rate_minutes'] && !$weightMsg) fail(400, 'Nothing to save. Check that the Shortcut sends steps, steps_dates and the other fields. Received: ' . json_encode($out['received'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
     q('UPDATE sync_keys SET last_used_at = ?, uses = uses + 1 WHERE id = ?', [time(), $row['id']]);
     db_meta_set("health_sync_$uid", (string) time());
     $parts = [];
@@ -142,6 +143,21 @@ function route_sync_health(): array {
     if ($weightMsg) $parts[] = 'a weigh-in';
     $out['message'] = 'Saved ' . implode(', ', $parts);
     return $out;
+}
+
+/** What the Shortcut sent, per field: how many items and the first one, so a setup mistake is visible in its result. */
+function health_received(): array {
+    $got = [];
+    foreach (array_merge(array_keys(HEALTH_METRICS), ['hr']) as $f) {
+        foreach ([$f, $f . '_dates'] as $k) {
+            $raw = param($k);
+            if ($raw === null || $raw === '' || $raw === []) continue;
+            $list = shortcut_list($raw);
+            $first = (string) ($list[0] ?? (is_scalar($raw) ? $raw : json_encode($raw)));
+            $got[$k] = count($list) . ' × ' . mb_substr($first, 0, 40);
+        }
+    }
+    return $got;
 }
 
 function health_daily_out(array $r): array {
