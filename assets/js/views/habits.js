@@ -4,14 +4,14 @@ import { get, post } from '../api.js';
 import { pageHead, loading, dateHead, dayLabel } from '../components.js';
 import { addDays } from '../tdee.js';
 import { gripHandle, makeSortable } from '../sortable.js';
-import { state } from '../store.js';
+import { state, whoopOn } from '../store.js';
 
 const SLOTS = [['morning', 'Morning'], ['day', 'During the day'], ['evening', 'Evening']];
 export const KINDS = [
   ['check', 'Tick it off', 'You check it off yourself.'],
   ['minutes', 'Minutes', 'Enter minutes. Done when you reach the target.'],
   ['count', 'Count', 'Enter a number, such as glasses of water. Done at the target.'],
-  ['steps', 'Steps (WHOOP)', 'Checks itself when WHOOP steps reach the target.'],
+  ['steps', 'Steps (Apple Health)', 'Checks itself when your Apple Watch steps reach the target.'],
   ['sleep', 'Sleep (WHOOP)', 'Checks itself when last night’s sleep reaches the target hours.'],
   ['weigh_in', 'Weigh in', 'Checks itself when you log a weight.'],
   ['meds', 'Meds and supplements', 'Checks itself when everything on your Health list is taken.'],
@@ -21,13 +21,13 @@ export const KINDS = [
   ['water', 'Water goal', 'Checks itself when Drinks on Today reaches your water goal.'],
 ];
 const KIND_HINT = Object.fromEntries(KINDS.map(k => [k[0], k[2]]));
-const SOURCE = { whoop: 'WHOOP', weight: 'Weight log', meds: 'Health', food: 'Food log', journal: 'Journal', water: 'Drinks', stretch: 'Stretching' };
+const SOURCE = { whoop: 'WHOOP', health: 'Apple Health', weight: 'Weight log', meds: 'Health', food: 'Food log', journal: 'Journal', water: 'Drinks', stretch: 'Stretching' };
 const HAS_TARGET = new Set(['minutes', 'count', 'steps', 'sleep', 'mobility']);
 
 const fmtWater = (ml) => (state.settings?.units === 'metric' ? `${fmt1(ml / 1000).replace('.0', '')} L` : `${fmt0(ml / 29.5735)} oz`);
 
 function subText(x) {
-  if (x.kind === 'steps') return x.value != null ? `${fmt0(x.value)} of ${fmt0(x.target || 10000)}` : `Goal ${fmt0(x.target || 10000)}. Waiting for WHOOP`;
+  if (x.kind === 'steps') return x.value != null ? `${fmt0(x.value)} of ${fmt0(x.target || 10000)}` : `Goal ${fmt0(x.target || 10000)}. Waiting for Apple Health`;
   if (x.kind === 'sleep') return x.value != null ? `Last night ${Math.floor(x.value)}h ${String(Math.round((x.value % 1) * 60)).padStart(2, '0')}m` : `Goal ${fmt1(x.target || 7).replace('.0', '')} h. Waiting for WHOOP`;
   if (x.kind === 'minutes') return x.value != null ? `${fmt0(x.value)} of ${fmt0(x.target)} min` : `${fmt0(x.target || 0)} min goal`;
   if (x.kind === 'count') return x.value != null ? `${fmt0(x.value)} of ${fmt0(x.target)}` : `Goal ${fmt0(x.target || 0)}`;
@@ -54,7 +54,7 @@ export function habitRow(x, date, onChange) {
     h('label', { class: 'main', for: id },
       h('span', { class: 'title' }, x.name),
       h('span', { class: 'small muted' }, subText(x))),
-    x.auto && x.source ? h('span', { class: 'badge' + (x.source === 'whoop' ? ' dark' : '') }, x.source === 'whoop' ? 'WHOOP' : 'Auto') : null,
+    x.auto && x.source ? h('span', { class: 'badge' + (x.source === 'whoop' || x.source === 'health' ? ' dark' : '') }, x.source === 'whoop' ? 'WHOOP' : x.source === 'health' ? 'Watch' : 'Auto') : null,
     valueBtn,
     x.streak ? h('span', { class: 'streak', title: `${x.streak}-day streak`, 'aria-label': `${x.streak}-day streak` }, `${x.streak}d`) : null);
 }
@@ -156,7 +156,7 @@ function manageHabits(all, onDone) {
 }
 
 export function editHabit(x, onSaved) {
-  const kindSel = h('select', { class: 'input', id: 'he-kind' }, KINDS.map(([v, l]) => h('option', { value: v, selected: v === (x?.kind || 'check') }, l)));
+  const kindSel = h('select', { class: 'input', id: 'he-kind' }, KINDS.filter(([v]) => v !== 'sleep' || whoopOn() || x?.kind === 'sleep').map(([v, l]) => h('option', { value: v, selected: v === (x?.kind || 'check') }, l)));
   const slotSel = h('select', { class: 'input', id: 'he-slot' }, SLOTS.map(([v, l]) => h('option', { value: v, selected: v === (x?.slot || 'day') }, l)));
   const target = h('input', { class: 'input', id: 'he-target', inputmode: 'decimal', value: x?.target ?? '' });
   const targetLabel = h('span');

@@ -45,14 +45,14 @@ export async function render(root) {
       ]),
       group('Progress', [
         row('#/report', 'report', 'Weekly report', 'This week so far'),
-        row('#/insights', 'bulb', 'Insights', 'Patterns across sleep, food and training'),
+        row('#/insights', 'bulb', 'Insights', 'Patterns across food, activity and training'),
         row('#/phases', 'phases', 'Diet phases', state.phase ? `${PHASE_TYPES[state.phase.type].name} now${state.phase.end ? `, until ${shortDate(state.phase.end).split(', ').slice(1).join(', ')}` : ''}` : 'Plan cuts, breaks and reverse diets'),
         row('#/projection', 'target', 'Goal projection', settings.goal.target_kg ? `Goal ${fmtW(settings.goal.target_kg)} ${wUnit()}` : 'When you\'ll reach your goal'),
         row('#/progress', 'progress', 'Progress and check-ins', checkin.due ? 'Your check-in is ready' : settings.program === 'manual' ? 'Week review' : `Next check-in ${relDayLc(checkin.next)}`),
       ]),
       group('App', [
-        row('#/whoop', 'whoop', 'WHOOP', summary.whoop.connected ? `Synced ${timeAgo(summary.whoop.last_sync_at)}` : 'Not connected'),
-        row('#/settings/sync', 'bell', 'Reminders and sync', 'Notifications, smart scale, backups'),
+        summary.whoop.enabled ? row('#/whoop', 'whoop', 'WHOOP', summary.whoop.connected ? `Synced ${timeAgo(summary.whoop.last_sync_at)}` : 'Not connected') : null,
+        row('#/settings/sync', 'bell', 'Reminders and sync', summary.health_sync_at ? `Apple Health synced ${timeAgo(summary.health_sync_at)}` : 'Notifications, Apple Health, backups'),
         state.user?.is_admin ? row('#/users', 'users', 'Users', 'Add people and manage accounts') : null,
         row('#/settings', 'settings', 'Settings', 'Goals, units, account, data export'),
       ].filter(Boolean)),

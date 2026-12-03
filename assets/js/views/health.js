@@ -1,7 +1,8 @@
-// Health: vitals and fitness markers, sleep, medications and supplements, labs and blood sugar.
+// Health: vitals and fitness markers (Apple Health; sleep only when WHOOP is on), medications and
+// supplements, labs and blood sugar.
 import { h, icon, fmt0, fmt1, todayISO, relDay, shortDate, hoursMin, openSheet, toast, confirmSheet, relDayLc } from '../ui.js';
 import { get, post } from '../api.js';
-import { state, loadSummary, fmtW, wUnit, toDisplayW, imperial } from '../store.js';
+import { state, loadSummary, fmtW, wUnit, toDisplayW, imperial, whoopOn } from '../store.js';
 import { pageHead, loading } from '../components.js';
 import { chart, dateTicks } from '../charts.js';
 import { gripHandle, makeSortable } from '../sortable.js';
@@ -30,7 +31,10 @@ export async function render(root, params) {
   const data = await get('health', { date: todayISO() });
   const { summary, model } = state;
   const days = summary.days;
-  const W = (k, from, to) => days.slice(from, to).map(d => d.whoop?.[k] ?? null);
+  // Apple Health first; WHOOP (when it's turned on) for what Health doesn't send.
+  const AH = { rhr: 'rhr', step_count: 'steps' };
+  const W = (k, from, to) => days.slice(from, to).map(d => (AH[k] && d.ah?.[AH[k]] != null ? d.ah[AH[k]] : whoopOn() ? d.whoop?.[k] ?? null : null));
+  const ahVo2 = days.filter(d => d.ah?.vo2max != null).map(d => ({ date: d.date, value: d.ah.vo2max, kind: 'vo2max' }));
   const refresh = () => render(root, params);
 
   // 7-day average now against the 30 days before it.
@@ -46,7 +50,7 @@ export async function render(root, params) {
       h('span', { class: 'label' }, label),
       d ? h('span', { class: 'tiny', style: { fontWeight: 600, color: good == null ? 'var(--muted)' : good ? 'var(--green)' : 'var(--red)' } }, d) : null);
   };
-  const vo2 = data.measurements.filter(m => m.kind === 'vo2max');
+  const vo2 = [...data.measurements.filter(m => m.kind === 'vo2max' && !ahVo2.some(a => a.date === m.date)), ...ahVo2].sort((a, b) => (a.date < b.date ? -1 : 1));
   const bp = data.measurements.filter(m => m.kind === 'bp').pop();
   const lastVo2 = vo2[vo2.length - 1];
   const vo2Change = vo2.length > 1 ? lastVo2.value - vo2[Math.max(0, vo2.length - 2)].value : null;
@@ -60,24 +64,26 @@ export async function render(root, params) {
         h('span', { class: 'num', style: { fontSize: '40px' } }, lastVo2 ? fmt0(lastVo2.value) : '-', h('span', { class: 'unit' }, ' ml/kg/min')),
         h('span', { class: 'small', style: { color: 'var(--on-deep-muted)' } }, lastVo2
           ? `${vo2Change ? `${vo2Change > 0 ? 'Up' : 'Down'} ${fmt0(Math.abs(vo2Change))} since the last entry. ` : ''}Entered ${shortDate(lastVo2.date)}.`
-          : "WHOOP doesn't share VO2 max with other apps. Copy it from the WHOOP app now and then.")),
+          : 'Apple Watch estimates it from outdoor walks and runs; the Apple Health Shortcut brings it in. You can also enter one from a lab test.')),
       h('button', { class: 'btn sm light', onclick: () => openMeasurementSheet('vo2max', refresh) }, lastVo2 ? 'Update' : 'Add')),
     vo2.length > 1 ? chart({ n: vo2.length, w: 640, h: 120, lines: [{ values: vo2.map(m => m.value), color: 'var(--kcal)', endDot: true }], dots: [{ values: vo2.map(m => m.value), color: 'var(--kcal)' }],
       xLabels: dateTicks(vo2.map(m => m.date), Math.min(3, vo2.length)), yFormat: fmt0, label: `VO2 max from ${vo2[0].value} to ${lastVo2.value}` }) : null,
     h('div', { class: 'grid-3 vitals-grid' },
       tile('Resting HR', rhr.now, ' bpm', rhr.delta, 'down'),
-      tile('HRV', hrv.now, ' ms', hrv.delta, 'up'),
       tile('Steps a day', steps.now, '', steps.delta, 'up'),
-      tile('SpO2', spo2.now, '%', spo2.delta, null, fmt1),
-      tile('Breaths/min', resp.now, '', resp.delta, null, fmt1),
-      tile('Skin temp', skin.now == null ? null : imperial() ? skin.now * 9 / 5 + 32 : skin.now, imperial() ? '°F' : '°C', skin.delta == null ? null : imperial() ? skin.delta * 9 / 5 : skin.delta, null, fmt1),
+      ...(whoopOn() ? [
+        tile('HRV', hrv.now, ' ms', hrv.delta, 'up'),
+        tile('SpO2', spo2.now, '%', spo2.delta, null, fmt1),
+        tile('Breaths/min', resp.now, '', resp.delta, null, fmt1),
+        tile('Skin temp', skin.now == null ? null : imperial() ? skin.now * 9 / 5 + 32 : skin.now, imperial() ? '°F' : '°C', skin.delta == null ? null : imperial() ? skin.delta * 9 / 5 : skin.delta, null, fmt1),
+      ] : []),
       h('a', { class: 'stat', href: '#/weight', style: { textDecoration: 'none', color: 'inherit' } },
         h('span', { class: 'num', style: { fontSize: '26px' } }, fmtW(model.trendKg), h('span', { class: 'unit' }, ` ${wUnit()}`)), h('span', { class: 'label' }, 'Trend weight'),
         model.weeklyChangeKg != null ? h('span', { class: 'tiny muted', style: { fontWeight: 600 } }, `${model.weeklyChangeKg <= 0 ? 'down' : 'up'} ${fmt1(Math.abs(toDisplayW(model.weeklyChangeKg)))}/wk`) : null),
       h('button', { class: 'stat stat-btn', onclick: () => openMeasurementSheet('bp', refresh), 'aria-label': bp ? `Blood pressure ${bp.value} over ${bp.value2}, add a reading` : 'Add a blood pressure reading' },
         h('span', { class: 'num', style: { fontSize: '26px' } }, bp ? `${fmt0(bp.value)}/${fmt0(bp.value2)}` : '-'), h('span', { class: 'label' }, 'Blood pressure'),
         h('span', { class: 'tiny muted', style: { fontWeight: 600 } }, bp ? relDay(bp.date) : 'Add a reading'))),
-    summary.whoop.connected ? null : h('p', { class: 'note small' }, 'Connect WHOOP in Settings to fill in heart rate, HRV, steps and sleep.'));
+    days.some(d => d.ah) ? null : h('p', { class: 'note small' }, 'Set up the Apple Health Shortcut in More > Reminders and sync to fill in resting heart rate, steps and VO2 max.'));
 
   const sl = days.slice(-7);
   const slHrs = sl.map(d => d.whoop?.sleep_hours ?? null);
@@ -102,12 +108,12 @@ export async function render(root, params) {
     ].filter(Boolean).join(' ')));
 
   root.replaceChildren(
-    pageHead('Vitals, sleep, meds and labs', 'Health', [
+    pageHead(whoopOn() ? 'Vitals, sleep, meds and labs' : 'Vitals, meds and labs', 'Health', [
       h('button', { class: 'btn sm', onclick: () => openGlucoseSheet({ onDone: refresh }) }, 'Blood sugar'),
       h('button', { class: 'btn sm', onclick: () => openMeasurementSheet(null, refresh) }, 'Add measurement')]),
     h('div', { class: 'stack' },
       h('div', { class: 'row' }, h('div', { class: 'grow-3 stack' }, vitals), h('div', { class: 'grow-2 stack' }, meds, labs)),
-      sleep,
+      whoopOn() ? sleep : null,
       h('p', { class: 'note small' }, 'A personal record for you, not medical advice. Ask your doctor about anything that concerns you.')));
 }
 
@@ -390,7 +396,7 @@ function openMeasurementSheet(kind, onDone) {
     const k = kindSel.value;
     v2field.hidden = k !== 'bp';
     vLabel.textContent = { vo2max: 'VO2 max (ml/kg/min)', bp: 'Systolic (top)', body_fat: 'Body fat (%)', waist: `Waist (${imperial() ? 'in' : 'cm'})` }[k];
-    hint.textContent = k === 'vo2max' ? 'In the WHOOP app, VO2 max is under Health > VO2 max. It changes slowly, so updating every week or two is plenty.' : '';
+    hint.textContent = k === 'vo2max' ? 'From a lab test, or Apple Health > Heart > Cardio Fitness. It changes slowly; the Apple Health Shortcut brings in the watch estimate on its own.' : '';
   };
   kindSel.addEventListener('change', sync);
   const dateIn = h('input', { class: 'input', type: 'date', id: 'ms-date', value: todayISO(), max: todayISO() });

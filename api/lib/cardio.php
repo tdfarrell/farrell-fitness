@@ -44,11 +44,12 @@ function local_hhmm(?string $iso): ?string {
  */
 function cardio_sessions(int $uid, string $from, string $to): array {
     $whoop = [];
-    foreach (q_all('SELECT * FROM whoop_workouts WHERE user_id = ? AND date BETWEEN ? AND ?', [$uid, $from, $to]) as $w) $whoop[$w['whoop_id']] = $w;
+    $useWhoop = whoop_enabled();
+    if ($useWhoop) foreach (q_all('SELECT * FROM whoop_workouts WHERE user_id = ? AND date BETWEEN ? AND ?', [$uid, $from, $to]) as $w) $whoop[$w['whoop_id']] = $w;
     $out = [];
     $linked = [];
     foreach (q_all('SELECT * FROM cardio WHERE user_id = ? AND date BETWEEN ? AND ?', [$uid, $from, $to]) as $c) {
-        $w = $c['whoop_id'] ? ($whoop[$c['whoop_id']] ?? q_one('SELECT * FROM whoop_workouts WHERE user_id = ? AND whoop_id = ?', [$uid, $c['whoop_id']])) : null;
+        $w = $useWhoop && $c['whoop_id'] ? ($whoop[$c['whoop_id']] ?? q_one('SELECT * FROM whoop_workouts WHERE user_id = ? AND whoop_id = ?', [$uid, $c['whoop_id']])) : null;
         if ($w) $linked[$w['whoop_id']] = true;
         $out[] = [
             'source' => 'logged', 'id' => (int) $c['id'], 'whoop_id' => $c['whoop_id'],

@@ -222,10 +222,19 @@ function whoop_sync(int $uid, ?int $days = null): array {
     return ['days' => count($daily), 'workouts' => $workouts, 'synced_at' => time()];
 }
 
+/**
+ * WHOOP is switched off unless api/config.php has 'whoop' => ['enabled' => true, ...]. While it's off,
+ * nothing reads from it, its screens and settings are hidden, and its routes answer 404. The code and
+ * any stored WHOOP data stay, so it can be turned back on.
+ */
+function whoop_enabled(): bool { return !empty(config()['whoop']['enabled']); }
+
 function whoop_status(int $uid): array {
+    if (!whoop_enabled()) return ['enabled' => false, 'configured' => false, 'connected' => false, 'last_sync_at' => null, 'redirect_uri' => null];
     $row = q_one('SELECT whoop_user_id, last_sync_at FROM whoop_tokens WHERE user_id = ?', [$uid]);
     $c = config()['whoop'] ?? [];
     return [
+        'enabled' => true,
         'configured' => !empty($c['client_id']) && !empty($c['client_secret']),
         'connected' => (bool) $row,
         'last_sync_at' => $row ? ($row['last_sync_at'] ? (int) $row['last_sync_at'] : null) : null,
@@ -236,6 +245,7 @@ function whoop_status(int $uid): array {
 /** Sync every connected account (cron). */
 function run_whoop_cron(): array {
     $out = [];
+    if (!whoop_enabled()) return ['synced' => [], 'off' => true];
     foreach (q_all('SELECT t.user_id FROM whoop_tokens t JOIN users u ON u.id = t.user_id WHERE u.disabled = 0') as $r) {
         try { $out[$r['user_id']] = whoop_sync((int) $r['user_id']); }
         catch (Throwable $e) { $out[$r['user_id']] = ['error' => $e->getMessage()]; }

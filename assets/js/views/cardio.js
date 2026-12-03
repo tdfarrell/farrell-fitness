@@ -1,10 +1,12 @@
-// Training: Cardio (logged here or from WHOOP) and Progress (totals, records, charts).
+// Training: Cardio (logged here, or from WHOOP when it's turned on) and Progress (fitness markers,
+// totals, records, charts).
 import { h, icon, fmt0, fmt1, todayISO, relDay, shortDate, toast, confirmSheet } from '../ui.js';
 import { get, post } from '../api.js';
-import { state, loadSummary, imperial, wUnit, toDisplayW, liftDisplay } from '../store.js';
+import { state, loadSummary, imperial, wUnit, toDisplayW, liftDisplay, whoopOn } from '../store.js';
 import { pageHead, loading, foldCard } from '../components.js';
 import { chart, dateTicks } from '../charts.js';
 import { fmtHold } from '../hold.js';
+import { loadDaytime } from '../daytime.js';
 
 export const ACTIVITIES = ['Run', 'Walk', 'Bike', 'Jump rope', 'Row', 'Swim', 'Hike', 'Elliptical', 'Stairs', 'Other'];
 const ICON = { Run: 'run', Walk: 'walk', Bike: 'bike', 'Jump rope': 'rope', Row: 'row', Swim: 'swim', Hike: 'hike', Stairs: 'stairs' };
@@ -128,7 +130,7 @@ export async function renderCardio(root) {
             h('span', { class: 'title' }, 'Add')) : null,
           foldCard({ key: 'cardio-history', title: 'Last 90 days', label: 'Recent cardio', summary: recentSummary },
             recent.length ? h('div', { class: 'list' }, recent.map(row))
-              : h('p', { class: 'note' }, 'Log a run, walk, ride or jump rope session, or connect WHOOP and your workouts show up here on their own.'))))));
+              : h('p', { class: 'note' }, 'Log a run, walk, ride, row, swim or class here. With the Apple Health Shortcut set up, heart rate fills in for the time you log.'))))));
 }
 
 /* ---------- cardio form ---------- */
@@ -347,7 +349,7 @@ export async function renderCardioForm(root, { id = null, whoopId = null } = {})
         paceBox, repsField, bikeFields,
         h('div', { class: 'form-grid' }, fld('Avg HR', hrIn), fld('Max HR', maxIn), elevField, fld('Effort, 1 to 10', effIn), fld('Calories', kcalIn)),
         fld('Notes', notesIn)),
-      linkBox,
+      whoopOn() ? linkBox : null,
       h('button', { class: 'btn primary block', onclick: save }, 'Save session'),
       s.id ? h('button', { class: 'btn block danger', onclick: async () => {
         if (!(await confirmSheet('Delete session?', `Delete this ${s.activity.toLowerCase()} from ${shortDate(s.date)}?${s.whoop_id ? ' The WHOOP workout stays.' : ''}`))) return;
@@ -364,7 +366,7 @@ export async function renderProgress(root) {
   root.replaceChildren(loading());
   await loadSummary();
   const from = progRange >= 99999 ? '2000-01-01' : new Date(Date.now() - progRange * 86400000).toISOString().slice(0, 10);
-  const [st, meas] = await Promise.all([get('training/stats', { from }), get('measurements', { kind: 'vo2max' }).catch(() => ({ measurements: [] }))]);
+  const [st, meas, day] = await Promise.all([get('training/stats', { from }), get('measurements', { kind: 'vo2max' }).catch(() => ({ measurements: [] })), loadDaytime().catch(() => null)]);
   const { summary } = state;
 
   const rangeTabs = h('div', { class: 'segmented', role: 'tablist', 'aria-label': 'Range', style: { maxWidth: '280px' } },
@@ -439,25 +441,12 @@ export async function renderProgress(root) {
     a.most_reps ? rec(`Most skips, ${a.activity.toLowerCase()}`, shortDate(a.most_reps.date), fmt0(a.most_reps.reps)) : null,
   ].filter(Boolean));
 
-  // Fitness markers from Health and WHOOP.
-  const days = summary.days;
-  const recent = (k, n = 30) => days.slice(-n).map(d => d.whoop?.[k]).filter(v => v != null);
-  const avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
-  const vo2 = meas.measurements;
-  const markers = h('section', { class: 'card grow-2', 'aria-label': 'Fitness markers' },
-    h('div', { class: 'card-head' }, h('h2', null, 'Fitness markers'), h('a', { class: 'small', href: '#/health' }, 'Health')),
-    h('div', { class: 'grid-3' },
-      h('div', { class: 'stat' }, h('span', { class: 'num' }, vo2.length ? fmt0(vo2[vo2.length - 1].value) : '-'), h('span', { class: 'label' }, 'VO2 max')),
-      h('div', { class: 'stat' }, h('span', { class: 'num' }, fmt0(avg(recent('rhr')))), h('span', { class: 'label' }, 'resting HR, 30-day avg')),
-      h('div', { class: 'stat' }, h('span', { class: 'num' }, fmt0(avg(recent('hrv')))), h('span', { class: 'label' }, 'HRV, 30-day avg'))),
-    vo2.length > 1 ? chart({ n: vo2.length, w: 400, h: 140, lines: [{ values: vo2.map(m => m.value), color: 'var(--kcal)', endDot: true }], dots: [{ values: vo2.map(m => m.value), color: 'var(--kcal)' }],
-      xLabels: dateTicks(vo2.map(m => m.date), Math.min(3, vo2.length)), yFormat: fmt0, label: 'VO2 max over time' })
-      : h('p', { class: 'note small' }, 'Add your VO2 max from the WHOOP app on the Health screen to chart it here.'));
-
+  const fitness = fitnessCards(day, meas.measurements);
   root.replaceChildren(
     pageHead('Training', 'Progress'),
     h('div', { class: 'stack' },
       trainSwitch('progress'),
+      fitness.length ? h('div', { class: 'row' }, ...fitness) : null,
       h('div', { class: 'row' }, h('div', { class: 'grow-2 stack' }, totals), chartCard),
       h('div', { class: 'row' },
         h('section', { class: 'card grow-3', 'aria-label': 'Strength records' }, h('h2', null, 'Strength records'),
@@ -466,6 +455,67 @@ export async function renderProgress(root) {
         h('div', { class: 'grow-2 stack' },
           h('section', { class: 'card', 'aria-label': 'Cardio records' }, h('h2', null, 'Cardio records'),
             cardioRecs.length ? h('div', { class: 'list' }, cardioRecs) : h('p', { class: 'note' }, 'Log cardio with a distance to see your longest and fastest sessions.'),
-            h('p', { class: 'note small' }, 'Best pace counts sessions of at least 1 km (0.6 mi).')),
-          markers))));
+            h('p', { class: 'note small' }, 'Best pace counts sessions of at least 1 km (0.6 mi).'))))));
+}
+
+/** Progress: VO2 max with weekly cardio minutes, heart rate recovery, and the day after drinking. */
+function fitnessCards(day, manualVo2) {
+  const out = [];
+  const fit = day?.fitness;
+  // VO2 max: Apple Watch readings, or ones entered on the Health screen.
+  const vo2 = fit?.vo2?.length ? fit.vo2 : (manualVo2 || []).map(m => ({ date: m.date, value: m.value }));
+  const weeks = fit?.cardio_weeks || [];
+  if (vo2.length || weeks.some(w => w.minutes)) {
+    const last = vo2[vo2.length - 1], first = vo2[0];
+    const W = 358, H = 150, n = weeks.length || 12, bw = (W - 16) / n;
+    const mMax = Math.max(60, ...weeks.map(w => w.minutes || 0)) * 1.15;
+    const svg = h('svg', { class: 'chart', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `12 weeks. Weekly cardio from ${weeks[0]?.minutes ?? 0} to ${weeks[n - 1]?.minutes ?? 0} minutes${vo2.length ? `; VO2 max estimate ${vo2.length > 1 ? `from ${fmt0(first.value)} to ${fmt0(last.value)}` : fmt0(last.value)}` : ''}.` });
+    weeks.forEach((w, i) => { const hh = ((w.minutes || 0) / mMax) * 100; svg.append(h('rect', { x: 8 + i * bw + bw * 0.18, y: 128 - hh, width: bw * 0.64, height: hh, rx: 3, fill: 'var(--soft-primary)' })); });
+    if (vo2.length && weeks.length) {
+      const t0 = new Date(weeks[0].week + 'T00:00:00').getTime(), span = 84 * 86400000;
+      const vals = vo2.map(v => v.value), lo = Math.min(...vals) - 1, hi = Math.max(...vals) + 1;
+      const pts = vo2.map(v => [8 + Math.max(0, Math.min(1, (new Date(v.date + 'T12:00:00').getTime() - t0) / span)) * (W - 16), 16 + ((hi - v.value) / (hi - lo)) * 96]);
+      svg.append(h('polyline', { points: pts.map(p => p.join(',')).join(' '), fill: 'none', stroke: 'var(--kcal)', 'stroke-width': 2.5, 'stroke-linejoin': 'round' }));
+      pts.forEach(p => svg.append(h('circle', { cx: p[0], cy: p[1], r: 3, fill: 'var(--kcal)' })));
+    }
+    if (weeks.length) [0, n - 1].forEach(i => svg.append(h('text', { x: 8 + i * bw + bw / 2, y: H - 4, 'text-anchor': i ? 'end' : 'start' }, new Date(weeks[i].week + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }))));
+    out.push(h('section', { class: 'card grow-2', 'aria-label': 'Cardio fitness' },
+      h('span', { class: 'small muted' }, fit?.vo2?.length ? 'VO2 max estimate, Apple Watch' : 'VO2 max'),
+      h('div', { class: 'card-head', style: { alignItems: 'flex-end' } },
+        h('span', { class: 'num', style: { fontSize: '40px' } }, last ? fmt0(last.value) : '-', h('span', { class: 'unit' }, ' ml/kg/min')),
+        vo2.length > 1 ? h('span', { class: 'small', style: { fontWeight: 600 } }, `${last.value - first.value >= 0 ? '+' : '−'}${fmt1(Math.abs(last.value - first.value)).replace('.0', '')} in ${fmt0((new Date(last.date) - new Date(first.date)) / 604800000)} weeks`) : null),
+      svg,
+      h('div', { class: 'legend' },
+        h('span', null, h('i', { style: { width: '14px', height: '3px', background: 'var(--kcal)' } }), 'VO2 max'),
+        h('span', null, h('i', { style: { width: '10px', height: '10px', borderRadius: '2px', background: 'var(--soft-primary)' } }), 'Cardio minutes a week')),
+      h('p', { class: 'note small' }, 'Apple updates this from outdoor walks and runs only. Treadmill sessions count toward minutes but not the estimate.')));
+  }
+  // Heart rate recovery: the one-minute drop after hard sessions.
+  const hrr = fit?.hrr || [];
+  if (hrr.length >= 2) {
+    const v = hrr.map(x => x.bpm);
+    const a = v.slice(0, 4), b = v.slice(-4);
+    const m = (x) => x.reduce((p, q) => p + q, 0) / x.length;
+    out.push(h('section', { class: 'card grow-2', 'aria-label': 'Heart rate recovery' },
+      h('div', { class: 'card-head', style: { alignItems: 'center' } }, h('h2', null, 'Heart rate recovery'), h('span', { class: 'badge' }, `${v.length < 20 ? 'Early, ' : ''}${v.length} sessions`)),
+      h('span', { class: 'small muted' }, 'Beats per minute your heart rate drops in the first minute after a hard session. Higher is fitter.'),
+      chart({ n: v.length, w: 400, h: 130, dots: [{ values: v, color: 'var(--primary)', r: 4 }], xLabels: dateTicks(hrr.map(x => x.date), Math.min(3, v.length)), yFormat: fmt0, label: `${v.length} sessions. One-minute drop from about ${fmt0(m(a))} to ${fmt0(m(b))} beats per minute.` }),
+      h('div', { class: 'grid-2' },
+        h('div', { class: 'stat' }, h('span', { class: 'num', style: { fontSize: '22px' } }, `${fmt0(m(b))} bpm`), h('span', { class: 'label' }, `Last ${b.length} sessions`)),
+        h('div', { class: 'stat' }, h('span', { class: 'num', style: { fontSize: '22px' } }, `${fmt0(m(a))} bpm`), h('span', { class: 'label' }, `First ${a.length} sessions`)))));
+  }
+  // The day after drinking.
+  const dr = day?.drinking;
+  if (dr && dr.heavy.nights >= 3 && dr.light.nights >= 5) {
+    const row = (n, a, b) => h('div', { class: 'fuel-row' }, h('span', null, n), h('span', { class: 'num' }, a), h('span', { class: 'num' }, b));
+    out.push(h('section', { class: 'card grow-2', 'aria-label': 'The day after drinking' },
+      h('div', { class: 'card-head', style: { alignItems: 'center' } }, h('h2', null, 'The day after drinking'), h('span', { class: 'badge' }, `${dr.heavy.nights} nights with 3+`)),
+      h('div', { class: 'fuel-table three' },
+        h('div', { class: 'fuel-row head' }, h('span', null, 'Next day'), h('span', null, '0 to 1'), h('span', null, '3 or more')),
+        row('Resting heart rate', dr.light.rhr ?? '-', dr.heavy.rhr ?? '-'),
+        row('Session effort, 1 to 10', dr.light.effort ?? '-', dr.heavy.effort ?? '-'),
+        row('Top sets against usual', dr.light.perf == null ? '-' : `${dr.light.perf >= 0 ? '' : '−'}${fmt1(Math.abs(dr.light.perf)).replace('.0', '')}%`, dr.heavy.perf == null ? '-' : `${dr.heavy.perf >= 0 ? '' : '−'}${fmt1(Math.abs(dr.heavy.perf)).replace('.0', '')}%`)),
+      h('p', { class: 'note small' }, "From your drink counter, the watch's resting heart rate and your workout log. A pattern, not proof of cause.")));
+  }
+  return out;
 }

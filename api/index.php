@@ -20,6 +20,8 @@ require __DIR__ . '/lib/rest.php';
 require __DIR__ . '/lib/stretch.php';
 require __DIR__ . '/lib/schedule.php';
 require __DIR__ . '/lib/sync.php';
+require __DIR__ . '/lib/applehealth.php';
+require __DIR__ . '/lib/daytime.php';
 require __DIR__ . '/lib/report.php';
 require __DIR__ . '/lib/nutrition.php';
 require __DIR__ . '/lib/seed.php';
@@ -35,12 +37,14 @@ try {
     config();
     ensure_schema();
     // Routes that do their own auth / produce non-JSON output.
+    if (str_starts_with($route, 'whoop/') && !whoop_enabled()) fail(404, 'WHOOP is turned off');
     if ($route === 'whoop/connect') { route_whoop_connect(); exit; }
     if ($route === 'whoop/callback') { route_whoop_callback(); exit; }
     if ($route === 'cron/whoop') { json_out(route_cron_whoop()); exit; }
     if ($route === 'cron/tick') { cron_key_check(); json_out(run_tick()); exit; }
     // The scale Shortcut signs in with its own key instead of a session.
     if ($route === 'sync/scale') { json_out(route_sync_scale()); exit; }
+    if ($route === 'sync/health') { json_out(route_sync_health()); exit; }
 
     require_csrf_header();
 
@@ -373,7 +377,8 @@ function route_exercises_history(int $uid, string $m) {
 
 function workout_out(array $w, bool $withSets = true): array {
     $out = ['id' => (int) $w['id'], 'date' => $w['date'], 'name' => $w['name'], 'notes' => $w['notes'],
-        'duration_min' => $w['duration_min'] === null ? null : (int) $w['duration_min']];
+        'duration_min' => $w['duration_min'] === null ? null : (int) $w['duration_min'],
+        'started_at' => isset($w['started_at']) && $w['started_at'] !== null ? (int) $w['started_at'] : null];
     $out['effort'] = isset($w['effort']) && $w['effort'] !== null ? (int) $w['effort'] : null;
     $sets = q_all('SELECT s.*, e.name AS exercise, e.kind, e.measure FROM workout_sets s JOIN exercises e ON e.id = s.exercise_id WHERE s.workout_id = ? ORDER BY s.position, s.id', [$w['id']]);
     $out['set_count'] = count(array_filter($sets, fn($s) => !$s['warmup']));
@@ -398,7 +403,7 @@ function route_workouts(int $uid, string $m) {
     $from = valid_date((string) param('from', date('Y-m-d', strtotime('-60 days'))));
     $to = valid_date((string) param('to', today()));
     $rows = q_all('SELECT * FROM workouts WHERE user_id = ? AND date BETWEEN ? AND ? ORDER BY date DESC, id DESC LIMIT 200', [$uid, $from, $to]);
-    $whoop = q_all('SELECT * FROM whoop_workouts WHERE user_id = ? AND date BETWEEN ? AND ? ORDER BY start_at DESC', [$uid, $from, $to]);
+    $whoop = whoop_enabled() ? q_all('SELECT * FROM whoop_workouts WHERE user_id = ? AND date BETWEEN ? AND ? ORDER BY start_at DESC', [$uid, $from, $to]) : [];
     return [
         'workouts' => array_map(fn($w) => workout_out($w, false), $rows),
         'whoop' => array_map(fn($w) => ['id' => $w['whoop_id'], 'date' => $w['date'], 'sport' => $w['sport'], 'start_at' => $w['start_at'], 'end_at' => $w['end_at'],
@@ -421,6 +426,10 @@ function route_workouts_save(int $uid, string $m) {
         'duration_min' => ($d = opt_num('duration_min')) === null ? null : (int) $d,
         'effort' => ($e = opt_num('effort')) === null ? null : (int) max(1, min(10, round($e))),
     ];
+    // When it started: from the logger, or for one entered afterwards, an hour before it was saved.
+    $start = opt_num('started_at');
+    if ($start !== null && $start > 946684800 && $start < time() + 86400) $data['started_at'] = (int) $start;
+    elseif (!param('id')) $data['started_at'] = time() - (($data['duration_min'] ?? 60) * 60);
     $pdo = db();
     $pdo->beginTransaction();
     try {
@@ -514,7 +523,7 @@ function route_summary(int $uid, string $m) {
     $days = [];
     $cur = new DateTime($from);
     $end = new DateTime($to);
-    while ($cur <= $end) { $days[$cur->format('Y-m-d')] = ['date' => $cur->format('Y-m-d'), 'entries' => 0, 'kcal' => 0, 'protein' => 0, 'carbs' => 0, 'fat' => 0, 'fiber' => 0, 'status' => 'auto', 'weight_kg' => null, 'whoop' => null]; $cur->modify('+1 day'); }
+    while ($cur <= $end) { $days[$cur->format('Y-m-d')] = ['date' => $cur->format('Y-m-d'), 'entries' => 0, 'kcal' => 0, 'protein' => 0, 'carbs' => 0, 'fat' => 0, 'fiber' => 0, 'status' => 'auto', 'weight_kg' => null, 'whoop' => null, 'ah' => null]; $cur->modify('+1 day'); }
 
     foreach (q_all('SELECT date, COUNT(*) n, SUM(kcal) kcal, SUM(protein) p, SUM(carbs) c, SUM(fat) f, SUM(fiber) fi FROM diary_entries WHERE user_id = ? AND date BETWEEN ? AND ? GROUP BY date', [$uid, $from, $to]) as $r) {
         if (!isset($days[$r['date']])) continue;
@@ -526,7 +535,8 @@ function route_summary(int $uid, string $m) {
     foreach (q_all('SELECT date, weight_kg FROM weights WHERE user_id = ? AND date BETWEEN ? AND ?', [$uid, $from, $to]) as $r) {
         if (isset($days[$r['date']])) $days[$r['date']]['weight_kg'] = (float) $r['weight_kg'];
     }
-    foreach (q_all('SELECT * FROM whoop_daily WHERE user_id = ? AND date BETWEEN ? AND ?', [$uid, $from, $to]) as $r) {
+    foreach (health_daily_between($uid, $from, $to) as $d => $r) if (isset($days[$d])) { unset($r['date']); $days[$d]['ah'] = $r; }
+    foreach (whoop_enabled() ? q_all('SELECT * FROM whoop_daily WHERE user_id = ? AND date BETWEEN ? AND ?', [$uid, $from, $to]) : [] as $r) {
         $d = $r['date'];
         if (!isset($days[$d])) continue;
         $w = [];
@@ -545,6 +555,7 @@ function route_summary(int $uid, string $m) {
         'settings' => get_settings($uid),
         'checkins' => route_checkins($uid, 'GET')['checkins'],
         'whoop' => whoop_status($uid),
+        'health_sync_at' => health_sync_last($uid),
     ];
 }
 

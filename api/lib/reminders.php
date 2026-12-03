@@ -14,6 +14,7 @@ function default_reminders(): array {
         'report' => ['on' => true, 'weekday' => 0, 'time' => '18:00'],
         'checkin' => ['on' => false, 'time' => '08:00'],
         'schedule' => ['on' => true],    // before scheduled workouts, at each session's own reminder time
+        'steps' => ['on' => true, 'time' => '18:00'], // when you're more than 1,000 short of your step floor
     ];
 }
 
@@ -122,6 +123,14 @@ function run_reminders_for(int $uid, int $now): array {
         $next = checkin_next($uid, $s);
         if ($next !== null && $next <= $date) $send('checkin', ['title' => 'Check-in ready', 'body' => 'Your weekly check-in has new targets to review.', 'url' => '#/progress']);
         else reminder_mark($uid, 'checkin', $date);
+    }
+
+    // Steps: only when Apple Health has sent today's count and you're more than 1,000 short of the floor.
+    if ($r['steps']['on'] && $isDue('steps', $r['steps']['time'])) {
+        $steps = q_val('SELECT steps FROM health_daily WHERE user_id = ? AND date = ?', [$uid, $date]);
+        $floor = step_floor($s);
+        if ($steps === null || (int) $steps >= $floor - 1000) reminder_mark($uid, 'steps', $date);
+        else $send('steps', ['title' => number_format($floor - (int) $steps) . ' steps to your floor', 'body' => number_format((int) $steps) . ' so far today. A 15-minute walk covers about 1,800.', 'url' => '#/today']);
     }
 
     if ($r['schedule']['on'] && function_exists('schedule_reminders')) {

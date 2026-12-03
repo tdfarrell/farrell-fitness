@@ -900,7 +900,8 @@ function renderActive(root) {
   const save_ = async (effort) => {
     const sets = collectSets();
     try {
-      const r = await post('workouts/save', { id: w.id, date: w.date, name: w.name, notes: w.notes || null, duration_min: w.duration_min || minutes(), effort: effort || null, sets });
+      const r = await post('workouts/save', { id: w.id, date: w.date, name: w.name, notes: w.notes || null, duration_min: w.duration_min || minutes(), effort: effort || null,
+        started_at: w.id ? (w.orig_started_at ?? null) : Math.round(w.started_at / 1000), sets });
       dropHold(); writeActive(null); histCache.clear(); stopRest();
       toast(r.queued ? 'Workout saved offline. It will sync when you reconnect.' : 'Workout saved');
       const after = r.queued ? '#/train' : `#/train/${r.workout.id}`;
@@ -975,7 +976,7 @@ async function renderSaved(root, id) {
       h('button', { class: 'btn sm', onclick: async () => {
         if (readActive()) { toast('Finish or discard the workout in progress first', 'error'); return; }
         const by = Object.fromEntries((await exercises()).map(e => [e.id, e]));
-        writeActive({ id: w.id, name: w.name, date: w.date, notes: w.notes, duration_min: w.duration_min, effort: w.effort, started_at: Date.now(),
+        writeActive({ id: w.id, name: w.name, date: w.date, notes: w.notes, duration_min: w.duration_min, effort: w.effort, started_at: Date.now(), orig_started_at: w.started_at ?? null,
           exercises: groups.map(g => {
             const def = by[g.exercise_id] || { id: g.exercise_id, name: g.name, measure: g.sets[0]?.measure, kind: g.sets[0]?.kind };
             const sets = g.sets.map(s => blankSet({ weight: liftDisplay(s.weight_kg), reps: s.reps == null ? '' : String(s.reps), time: fmtHold(s.duration_s), side: s.side || null, warmup: s.warmup, rpe: s.rpe || null, done: true }));

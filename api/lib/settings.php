@@ -53,6 +53,12 @@ function default_settings(): array {
             'start' => null,             // date the first phase begins
             'items' => [],               // [{id, type, rate_pct, weeks, until_kg, step_kcal}]
         ],
+        'health' => [                    // what the Apple Health Shortcut brings in
+            'steps' => true, 'energy' => true, 'rhr' => true, 'vo2' => true, 'hrr' => true, 'hr' => true,
+        ],
+        'step_floor' => null,            // daily step floor; null uses the age-based default
+        'max_hr' => null,                // your own max heart rate; null uses 208 - 0.7 x age
+        'hr_meds' => false,              // a medication that blunts heart rate (e.g. a beta-blocker): Output leans on effort
     ];
 }
 
@@ -65,6 +71,13 @@ function merge_settings(array $base, array $over): array {
         }
     }
     return $base;
+}
+
+/** The step floor: your own, or by age (9,000 under 60, 7,000 from 60, the middle of the research ranges). */
+function step_floor(array $s): int {
+    if (!empty($s['step_floor'])) return (int) $s['step_floor'];
+    $age = (int) date('Y') - (int) ($s['birth_year'] ?? 1985);
+    return $age >= 60 ? 7000 : 9000;
 }
 
 function get_settings(int $uid): array {
@@ -121,6 +134,11 @@ function save_settings(int $uid, array $patch): array {
     $dr['alcohol_to_log'] = (bool) $dr['alcohol_to_log'];
     unset($dr);
     $s['phases'] = clean_phases($s['phases']);
+    foreach (['steps', 'energy', 'rhr', 'vo2', 'hrr', 'hr'] as $k) $s['health'][$k] = (bool) ($s['health'][$k] ?? true);
+    $s['health'] = array_intersect_key($s['health'], array_flip(['steps', 'energy', 'rhr', 'vo2', 'hrr', 'hr']));
+    $s['step_floor'] = $s['step_floor'] === null || $s['step_floor'] === '' ? null : (int) max(1000, min(30000, round((float) $s['step_floor'] / 500) * 500));
+    $s['max_hr'] = $s['max_hr'] === null || $s['max_hr'] === '' ? null : (int) max(120, min(230, (int) $s['max_hr']));
+    $s['hr_meds'] = (bool) $s['hr_meds'];
     if (isset($s['goal']['target_kg']) && $s['goal']['target_kg'] !== null) $s['goal']['target_kg'] = max(30, min(300, (float) $s['goal']['target_kg']));
 
     db_update('users', ['settings' => json_encode($s)], ['id' => $uid]);

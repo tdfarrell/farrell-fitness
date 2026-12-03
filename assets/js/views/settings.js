@@ -75,6 +75,8 @@ export async function render(root, params = []) {
       units: unitsNow, theme: v('st-theme'),
       meals: [...mealList.querySelectorAll('input')].map(x => x.value.trim()).filter(Boolean),
       lift_days_goal: n('st-lift'),
+      max_hr: v('st-maxhr') ? n('st-maxhr') : null,
+      hr_meds: !!form.querySelector('#st-hrmeds')?.checked,
     };
     try {
       await post('settings', patch);
@@ -104,6 +106,13 @@ export async function render(root, params = []) {
         field('Activity outside workouts', sel('st-act', s.activity, [['sedentary', 'Mostly sitting'], ['light', 'Lightly active'], ['moderate', 'Moderately active'], ['active', 'Active job'], ['very_active', 'Very active']]))),
       heightFields,
       field('Starting expenditure (optional)', inp('st-init', s.initial_expenditure ?? '', { inputmode: 'numeric', placeholder: 'e.g. from MacroFactor' }), 'If you know your expenditure from another app, enter it to skip the warm-up period.')),
+    h('section', { class: 'card', 'aria-label': 'Heart rate' },
+      h('h2', null, 'Heart rate'),
+      h('p', { class: 'note small' }, 'Output and heart rate zones measure effort within your own range, from resting to max. Resting heart rate comes from Apple Health.'),
+      h('div', { class: 'form-grid' },
+        field('Max heart rate (optional)', inp('st-maxhr', s.max_hr ?? '', { inputmode: 'numeric', placeholder: `${Math.round(208 - 0.7 * (new Date().getFullYear() - s.birth_year))} from your age` }), 'Leave blank to use 208 − 0.7 × age. Enter one from a hard test if you have it.')),
+      h('label', { class: 'check-row' }, h('input', { type: 'checkbox', id: 'st-hrmeds', checked: !!s.hr_meds }),
+        h('span', null, h('span', { style: { fontWeight: 600 } }, 'I take a medication that lowers heart rate'), h('br'), h('span', { class: 'tiny muted' }, 'Such as a beta-blocker. Output then leans on session effort instead of heart rate.')))),
     h('section', { class: 'card', 'aria-label': 'App' },
       h('h2', null, 'App'),
       h('div', { class: 'form-grid' },
@@ -186,7 +195,7 @@ export async function render(root, params = []) {
             h('span', { class: 'small muted' }, 'Add people and manage accounts'))),
         icon('right', 20)) : null,
       form,
-      whoopSec,
+      st.enabled ? whoopSec : null,
       !standalone ? h('section', { class: 'card', 'aria-label': 'Install' },
         h('h2', null, 'Install the app'),
         install

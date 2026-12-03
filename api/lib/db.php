@@ -482,6 +482,27 @@ function schema_sql(string $driver): array {
             exceptions TEXT,
             created_at INT NOT NULL
         )",
+        // Added in schema version 9: daily numbers and heart rate from Apple Health, sent by the iPhone Shortcut.
+        "health_daily (
+            id $pk,
+            user_id INT NOT NULL,
+            date VARCHAR(10) NOT NULL,
+            steps INT,
+            active_kcal DOUBLE,
+            exercise_min DOUBLE,
+            rhr DOUBLE,
+            vo2max DOUBLE,
+            hrr DOUBLE,
+            updated_at INT NOT NULL,
+            UNIQUE (user_id, date)
+        )",
+        "hr_minutes (
+            id $pk,
+            user_id INT NOT NULL,
+            ts INT NOT NULL,
+            bpm INT NOT NULL,
+            UNIQUE (user_id, ts)
+        )",
     ];
     $sql = array_map(fn($x) => "CREATE TABLE IF NOT EXISTS $x$tail", $t);
     $idx = [
@@ -507,7 +528,7 @@ function schema_sql(string $driver): array {
 }
 
 // Bump when the schema changes. Existing databases are brought up to date on the next request.
-const SCHEMA_VERSION = 8;
+const SCHEMA_VERSION = 9;
 
 /** Columns added after the first release: [table, column, type]. */
 function added_columns(): array {
@@ -550,6 +571,8 @@ function added_columns(): array {
         ['exercises', 'per_side', 'INT NOT NULL DEFAULT 0'],
         ['workout_sets', 'duration_s', 'INT'],
         ['workout_sets', 'side', 'VARCHAR(1)'],
+        // Version 9: when a workout started, to line it up with watch heart rate and meals.
+        ['workouts', 'started_at', 'INT'],
     ];
 }
 
@@ -612,6 +635,10 @@ function migrate_data(PDO $pdo, int $from): void {
         // Planks are held for time. Only ones never logged with reps switch over, so past entries still read right.
         $pdo->exec("UPDATE exercises SET measure = 'time', hold_s = 45 WHERE LOWER(name) = 'plank'
             AND id NOT IN (SELECT exercise_id FROM workout_sets WHERE reps IS NOT NULL)");
+    }
+    if ($from < 9) {
+        // Past workouts get a start time from when they were saved, less their length.
+        $pdo->exec('UPDATE workouts SET started_at = created_at - COALESCE(duration_min, 60) * 60 WHERE started_at IS NULL');
     }
 }
 

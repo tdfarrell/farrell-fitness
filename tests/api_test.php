@@ -15,7 +15,7 @@ $tmp = sys_get_temp_dir() . '/ff_api_' . getmypid();
 $my = getenv('FF_TEST_MYSQL') ? explode(';', getenv('FF_TEST_MYSQL')) : null;
 $dbCfg = $my ? ['driver' => 'mysql', 'host' => $my[0], 'name' => $my[1], 'user' => $my[2], 'pass' => $my[3] ?? ''] : ['driver' => 'sqlite', 'sqlite_path' => "$tmp.sqlite"];
 $cfg = ['db' => $dbCfg, 'data_dir' => "$tmp-data", 'base_url' => 'http://127.0.0.1:8099', 'timezone' => 'America/New_York',
-    'usda_api_key' => 'TEST', 'whoop' => ['client_id' => '', 'client_secret' => ''], 'cron_secret' => str_repeat('x', 32)];
+    'usda_api_key' => 'TEST', 'whoop' => ['enabled' => true, 'client_id' => '', 'client_secret' => ''], 'cron_secret' => str_repeat('x', 32)];
 file_put_contents("$tmp.php", '<?php return ' . var_export($cfg, true) . ';');
 putenv("FF_CONFIG=$tmp.php");
 
@@ -620,6 +620,56 @@ q("DELETE FROM users WHERE username = 'taken'");
 [$st, $r] = api('export');
 check($st === 200 && count($r['journal']) === 1 && count($r['lab_results']) === 2 && count($r['meal_plans']) === 1 && isset($r['habits'], $r['blood_sugar'], $r['measurements'], $r['cardio']), 'export includes the new data');
 check(count($r['progress_photos']) === 1 && isset($r['medications_and_supplements'][0]['schedule']) && count($r['doses_taken']) >= 4, 'export includes photos (list only), med schedules and doses');
+
+/* WHOOP switched off (the default): nothing reads from it, its routes are gone */
+$cfgOff = $cfg; $cfgOff['whoop']['enabled'] = false;
+file_put_contents("$tmp.php", '<?php return ' . var_export($cfgOff, true) . ';');
+clearstatcache(); usleep(1100000); // let the server see the new file (opcache checks timestamps by the second)
+[$st, $r] = api('summary', null, ['from' => $yday, 'to' => $today]);
+check($st === 200 && $r['whoop']['enabled'] === false && $r['days'][1]['whoop'] === null && array_key_exists('ah', $r['days'][1]), 'WHOOP off: summary has no WHOOP data, Apple Health slot instead');
+[$st] = api('whoop/status');
+[$st2] = api('whoop/sync', []);
+check($st === 404 && $st2 === 404, 'WHOOP off: its routes answer 404');
+[$st, $r] = api('cardio', null, ['from' => $yday, 'to' => $today]);
+check($st === 200 && !array_filter($r['sessions'], fn($s) => $s['source'] === 'whoop'), 'WHOOP off: no WHOOP workouts in cardio');
+[$st, $r] = api('habits', null, ['date' => $today]);
+check($st === 200 && !array_filter($r['habits'], fn($x) => $x['kind'] === 'sleep'), 'WHOOP off: the sleep habit is hidden');
+
+/* Apple Health through the Shortcut */
+[$st, $r] = api('sync/key', []);
+$hkey = $r['key'] ?? '';
+$d2 = date('M j, Y', strtotime('-2 days')); $d1 = date('M j, Y', strtotime('-1 day')); $d0 = date('M j, Y');
+$hrTimes = []; $hrVals = [];
+for ($i = 0; $i < 40; $i++) { $hrTimes[] = date('M j, Y \a\t g:i', strtotime("$today 07:00 +$i minutes")) . "\u{202F}" . date('A', strtotime("$today 07:00 +$i minutes")); $hrVals[] = 120 + ($i % 5); }
+$hrTimes[] = $hrTimes[0]; $hrVals[] = 130; // two readings in one minute average out
+[$st, $r] = api('sync/health', ['key' => $hkey,
+    'steps' => "9120\n10450\n4210", 'steps_dates' => "$d2 at 12:00 AM\n$d1 at 12:00 AM\n$d0 at 12:00 AM",
+    'active_kcal' => "510 kcal\n620\n200", 'active_kcal_dates' => "$d2\n$d1\n$d0",
+    'exercise_min' => [34, 41, 12], 'exercise_min_dates' => [$d2, $d1, $d0],
+    'rhr' => "54\n56", 'rhr_dates' => "$d1\n$d0",
+    'vo2' => '45.6', 'vo2_dates' => $d1,
+    'hr' => implode("\n", $hrVals), 'hr_dates' => implode("\n", $hrTimes)], [], ['anonymous' => true]);
+check($st === 200 && $r['days'] === 3 && $r['heart_rate_minutes'] === 40, 'Apple Health sync saves daily numbers and heart rate by the minute');
+$row = q_one('SELECT * FROM health_daily WHERE user_id = 1 AND date = ?', [$yday]);
+check((int) $row['steps'] === 10450 && (float) $row['active_kcal'] == 620 && (float) $row['exercise_min'] == 41 && (float) $row['rhr'] == 54 && (float) $row['vo2max'] == 45.6, 'Apple Health values land on the right days');
+check((int) q_val('SELECT bpm FROM hr_minutes WHERE user_id = 1 AND ts = ?', [strtotime("$today 07:00")]) === 125, 'heart rate readings in the same minute are averaged');
+[$st, $r] = api('sync/health', ['key' => $hkey, 'steps' => '4800', 'steps_dates' => "$d0 at 12:00 AM"], [], ['anonymous' => true]);
+check($st === 200 && (int) q_val('SELECT steps FROM health_daily WHERE user_id = 1 AND date = ?', [$today]) === 4800, 'a later sync replaces the day, not adds to it');
+[$st] = api('sync/health', ['key' => 'ffs_wrong', 'steps' => '1'], [], ['anonymous' => true]);
+[$st2] = api('sync/health', ['key' => $hkey], [], ['anonymous' => true]);
+check($st === 401 && $st2 === 400, 'Apple Health sync needs the key and something to save');
+[$st, $r] = api('summary', null, ['from' => $yday, 'to' => $today]);
+check($st === 200 && $r['days'][0]['ah']['steps'] === 10450 && $r['days'][1]['ah']['rhr'] == 56 && $r['health_sync_at'] > 0, 'summary carries Apple Health by day');
+[$st, $r] = api('habits', null, ['date' => $yday]);
+$stepsHabit = array_values(array_filter($r['habits'], fn($x) => $x['kind'] === 'steps'))[0] ?? null;
+check($stepsHabit && $stepsHabit['done'] && $stepsHabit['source'] === 'health', 'the steps habit checks itself from Apple Health');
+[$st, $r] = api('health/sync/status');
+check($st === 200 && $r['has_key'] && $r['days'] >= 3 && $r['hr_minutes'] === 40 && str_contains($r['endpoint'], 'sync/health'), 'Apple Health sync status');
+[$st, $r] = api('sync/health', ['key' => $hkey, 'weight' => '190.4', 'unit' => 'lb', 'date' => $d0], [], ['anonymous' => true]);
+check($st === 200 && abs((float) q_val("SELECT weight_kg FROM weights WHERE user_id = 1 AND date = ?", [$today]) - 86.36) < 0.05, 'the Apple Health Shortcut can send a weigh-in too');
+[$st, $r] = api('settings', ['step_floor' => 9100, 'max_hr' => 400, 'health' => ['rhr' => false]]);
+check($st === 200 && $r['settings']['step_floor'] === 9000 && $r['settings']['max_hr'] === 230 && $r['settings']['health']['rhr'] === false && $r['settings']['health']['steps'] === true, 'step floor rounds to 500, max heart rate clamped, health switches saved');
+api('settings', ['step_floor' => null, 'health' => ['rhr' => true]]);
 
 /* upgrading from version 7: planks never logged with reps are held for time */
 $oldPlank = db_insert('exercises', ['user_id' => 1, 'name' => 'plank', 'muscle' => 'Core', 'archived' => 0]);

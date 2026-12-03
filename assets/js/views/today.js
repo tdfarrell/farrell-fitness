@@ -1,7 +1,9 @@
-import { h, icon, fmt0, fmt1, signed, longDate, todayISO, recoveryColor, relDay, toast } from '../ui.js';
+import { h, icon, fmt0, fmt1, signed, longDate, todayISO, recoveryColor, relDay, toast, timeAgo } from '../ui.js';
 import { get, post } from '../api.js';
-import { state, loadSummary, fmtW, wUnit, toDisplayW } from '../store.js';
+import { state, loadSummary, fmtW, wUnit, toDisplayW, whoopOn } from '../store.js';
 import { pageHead, calorieCard, whoopCard } from '../components.js';
+import { loadDaytime, stepFloor, stepAverage, hasHealth } from '../daytime.js';
+import { computeInsights } from './insights.js';
 import { chart, sparkline, dateTicks } from '../charts.js';
 import { openWeightSheet } from './weight.js';
 import { openAddFood } from './food.js';
@@ -20,13 +22,17 @@ export async function render(root) {
   const recent7 = days.slice(-7).map(d => d.whoop?.recovery).filter(v => v != null);
   const avgRec = recent7.length ? recent7.reduce((a, b) => a + b, 0) / recent7.length : null;
 
-  const [workoutsRes, hb, meds, jr, drinks, plan] = await Promise.all([
+  const healthOn = hasHealth(days.slice(-30));
+  const [workoutsRes, hb, meds, jr, drinks, plan, daytime, extra, diary] = await Promise.all([
     get('workouts', { from: days[Math.max(0, days.length - 14)].date, to: today }).catch(() => ({ workouts: [], whoop: [] })),
     get('habits', { date: today, days: 7 }).catch(() => null),
     get('health/items', { date: today }).catch(() => null),
     get('journal', { date: today }).catch(() => null),
     settings.drinks?.show?.length ? get('drinks', { date: today }).catch(() => null) : null,
     settings.schedule?.show_today !== false ? get('schedule', { from: today, to: today }).catch(() => null) : null,
+    loadDaytime().catch(() => null),
+    get('insights/data', { from: days[Math.max(0, days.length - 91)].date, to: today }).catch(() => null),
+    get('diary', { date: today }).catch(() => null),
   ]);
   const s28 = model.series.slice(-28);
   const s56 = model.series.slice(-56);
@@ -34,8 +40,10 @@ export async function render(root) {
   const logFood = () => openAddFood({ date: today, meal: guessMeal(settings), onDone: () => rerender(root) });
 
   const head = pageHead(longDate(today), 'Today', [
-    w?.recovery != null ? h('a', { class: 'chip-btn phone-only', href: '#/whoop', 'aria-label': `Recovery ${w.recovery} percent, open WHOOP details` },
+    whoopOn() && w?.recovery != null ? h('a', { class: 'chip-btn phone-only', href: '#/whoop', 'aria-label': `Recovery ${w.recovery} percent, open WHOOP details` },
       h('span', { class: 'dot', style: { background: recoveryColor(w.recovery) }, 'aria-hidden': 'true' }), `Recovery ${w.recovery}%`) : null,
+    summary.health_sync_at ? h('a', { class: 'chip-btn sync-chip', href: '#/settings/sync', 'aria-label': `Apple Health synced ${timeAgo(summary.health_sync_at)}, open sync settings` },
+      icon('check', 14), `Watch synced ${syncTime(summary.health_sync_at)}`) : null,
     h('a', { class: 'icon-btn phone-only', href: '#/settings', 'aria-label': 'Settings' }, icon('settings')),
     h('button', { class: 'btn sm desk-only', onclick: () => openWeightSheet({ onDone: () => rerender(root) }) }, 'Log weight'),
     h('a', { class: 'btn sm desk-only', href: '#/train/new' }, 'Start workout'),
@@ -175,13 +183,47 @@ export async function render(root) {
     },
   }) : null;
 
-  const tw = tday.whoop;
-  const stepGoal = hb?.habits.find(x => x.kind === 'steps')?.target || 10000;
-  const stepsCard = tw?.step_count != null ? h('a', { class: 'card', href: '#/health', style: { textDecoration: 'none', color: 'inherit', gap: '4px' }, 'aria-label': 'Steps' },
-    h('span', { class: 'small muted', style: { fontWeight: 500 } }, 'Steps, WHOOP'),
-    h('span', { class: 'num', style: { fontSize: '34px' } }, fmt0(tw.step_count)),
-    h('span', { class: 'small muted' }, `of ${fmt0(stepGoal)} goal`),
-    h('div', { class: 'meter', style: { marginTop: '6px' } }, h('div', { style: { width: `${Math.min(100, tw.step_count / stepGoal * 100)}%`, background: 'var(--primary)' } }))) : null;
+  // Activity from Apple Health: steps against your floor, active energy, exercise minutes, resting heart rate.
+  const ah = tday.ah || {};
+  const floor = stepFloor(settings);
+  const avg7 = stepAverage(days, 7);
+  const weekMins = (daytime?.active?.week || []).reduce((a, d) => a + (d.minutes || 0), 0);
+  const rhrNormal = daytime?.rhr?.normal;
+  const rhrDelta = ah.rhr != null && rhrNormal ? Math.round(ah.rhr - rhrNormal.median) : null;
+  const short = ah.steps != null ? Math.max(0, floor - ah.steps) : null;
+  const statBox = (v, l) => h('span', { class: 'stat' }, h('span', { class: 'num', style: { fontSize: '22px' } }, v), h('span', { class: 'label' }, l));
+  const activityCard = healthOn ? h('section', { class: 'card activity-card', 'aria-label': 'Activity from Apple Health' },
+    h('div', { class: 'card-head' }, h('h2', null, 'Activity'), h('span', { class: 'small muted' }, 'from Apple Health')),
+    h('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
+      h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' } },
+        h('span', { class: 'num', style: { fontSize: '34px', lineHeight: 1 } }, ah.steps != null ? fmt0(ah.steps) : '-', h('span', { class: 'unit' }, ' steps')),
+        h('span', { class: 'small muted' }, `floor ${fmt0(floor)}`)),
+      h('div', { class: 'meter', role: 'img', 'aria-label': `${fmt0(ah.steps || 0)} of a ${fmt0(floor)} step floor`, style: { height: '8px' } },
+        h('div', { style: { width: `${Math.min(100, ((ah.steps || 0) / floor) * 100)}%`, background: 'var(--primary)' } }))),
+    h('div', { class: 'grid-3', style: { borderTop: '1px solid var(--rule)', paddingTop: '12px' } },
+      statBox(ah.active_kcal != null ? fmt0(ah.active_kcal) : '-', 'Active kcal'),
+      statBox(ah.exercise_min != null ? `${fmt0(ah.exercise_min)} min` : '-', 'Exercise'),
+      statBox(ah.rhr != null ? `${fmt0(ah.rhr)} bpm` : '-', rhrDelta ? `Resting HR, ${rhrDelta > 0 ? '+' : '−'}${Math.abs(rhrDelta)}` : 'Resting HR')),
+    avg7 != null && avg7 < floor ? h('a', { class: 'callout warn', href: '#/insights/expenditure' },
+      icon('torch', 18),
+      h('span', { class: 'main small inline' }, 'Your 7-day step average is ', h('b', null, fmt0(avg7)), `, under your floor${state.phase?.type === 'lose' ? ' for this fat-loss phase' : ''}.`,
+        short ? ` About ${fmt0(Math.ceil(short / 10) * 10)} more today ${ah.steps >= avg7 ? 'keeps it climbing' : 'reaches it'}.` : '')) : null,
+    daytime?.active?.week ? h('span', { class: 'small muted' }, `This week: ${fmt0(weekMins)} active minutes of the 150 guideline`) : null)
+    : h('a', { class: 'card linkish', href: '#/settings/sync', 'aria-label': 'Set up Apple Health', style: { textDecoration: 'none', color: 'inherit', gap: '6px' } },
+      h('h2', null, 'Activity'),
+      h('span', { class: 'small muted' }, 'Bring in steps, active energy, exercise minutes and heart rate from your Apple Watch with one iPhone Shortcut.'),
+      h('span', { class: 'small', style: { fontWeight: 600, color: 'var(--primary)' } }, 'Set up Apple Health'));
+
+  // The strongest pattern from Insights.
+  let topInsight = null;
+  try {
+    if (extra) topInsight = computeInsights({ summaryDays: days.slice(-91), extra: extra.days, daytime, model, settings, today, phase: state.phase }).find(i => i.strength !== 'none') || null;
+  } catch (e) { console.error(e); }
+  const insightCard = topInsight ? h('a', { class: 'card insight-mini', href: topInsight.href || '#/insights', 'aria-label': `Insight: ${topInsight.title} Open Insights` },
+    h('span', { class: 'eyebrow-orange' }, topInsight.flag ? 'Heads-up' : 'Insight'),
+    h('span', { class: 'insight-mini-title' }, topInsight.title),
+    h('span', { class: 'small on-deep-muted' }, 'More patterns in Insights')) : null;
+
   const journalCard = h('a', { class: 'linkcard', href: '#/journal', style: { flex: '1 1 260px' } },
     h('span', { style: { display: 'flex', alignItems: 'center', gap: '14px' } },
       h('span', { class: 'journal-ic', 'aria-hidden': 'true' }, icon('journal')),
@@ -197,7 +239,8 @@ export async function render(root) {
     h('div', { class: 'list' }, planned.map(o => h('div', { class: 'list-row' },
       h('span', { class: `act-ic sm k-${o.kind === 'strength' ? 'lift' : o.kind === 'cardio' ? 'cardio' : 'stretch'}`, 'aria-hidden': 'true' }, icon(o.kind === 'strength' ? 'train' : o.kind === 'cardio' ? 'run' : 'stretch')),
       h('div', { class: 'main' }, h('span', { class: 'title' }, occTitle(o)), h('span', { class: 'small muted' }, [o.time ? clock(o.time) : null, o.done ? 'Done' : null].filter(Boolean).join(', ') || 'Today')),
-      o.done ? h('span', { class: 'done-tick', 'aria-label': 'Done' }, icon('check', 18)) : h('a', { class: 'btn sm', href: startHref(o) }, 'Start'))))) : null;
+      o.done ? h('span', { class: 'done-tick', 'aria-label': 'Done' }, icon('check', 18)) : h('a', { class: 'btn sm', href: startHref(o) }, 'Start')))),
+    fuelTip(planned, daytime, diary)) : null;
 
   const checkinLink = h('a', { class: 'linkcard', href: '#/progress' },
     h('span', { style: { display: 'flex', flexDirection: 'column', gap: '2px' } },
@@ -210,16 +253,36 @@ export async function render(root) {
     h('div', { class: 'stack' },
       intro,
       checkin.due ? checkinLink : null,
-      h('div', { class: 'row' }, kcalCard, h('div', { class: 'grow-2', style: { display: 'flex' } }, whoopCard(w, summary.whoop, avgRec))),
+      h('div', { class: 'row' }, kcalCard, whoopOn() ? h('div', { class: 'grow-2', style: { display: 'flex' } }, whoopCard(w, summary.whoop, avgRec)) : h('div', { class: 'grow-2', style: { display: 'flex', flexDirection: 'column' } }, activityCard)),
       planCard,
+      insightCard,
       habitsCard || medsCard ? h('div', { class: 'row' }, habitsCard, medsCard) : null,
       drinksEl ? h('div', { class: 'row' }, drinksEl) : null,
       smallCards,
-      h('div', { class: 'row' }, stepsCard ? h('div', { style: { flex: '1 1 260px', display: 'flex', flexDirection: 'column' } }, stepsCard) : null, journalCard),
+      h('div', { class: 'row' }, journalCard),
       h('div', { class: 'row desk-only' }, weightChart, expChart),
       h('div', { class: 'row' }, intakeChart, trainingCard),
       checkin.due ? null : checkinLink));
   root.querySelector('.whoop-card')?.style.setProperty('flex', '1');
+  root.querySelector('.activity-card')?.style.setProperty('flex', '1');
+}
+
+/** "9:12 pm" today, "yesterday" or a date for older syncs. */
+function syncTime(unix) {
+  const d = new Date(unix * 1000);
+  const sameDay = d.toDateString() === new Date().toDateString();
+  return sameDay ? d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).toLowerCase() : timeAgo(unix);
+}
+
+/** Before a lifting session today: what your own logs say about carbs beforehand. Shown only when the pattern holds. */
+function fuelTip(planned, daytime, diary) {
+  const lift = planned.find(o => o.kind === 'strength' && !o.done);
+  const cb = daytime?.fueling?.carbs_before;
+  if (!lift || !cb || cb.high.n < 5 || cb.low.n + cb.mid.n < 5 || cb.high.pct == null || cb.high.pct < 1.5) return null;
+  const since = Date.now() / 1000 - 3 * 3600;
+  const carbs = (diary?.entries || []).filter(e => Number(e.created_at) >= since).reduce((a, e) => a + (e.carbs || 0), 0);
+  return h('a', { class: 'callout', href: '#/insights/fueling' }, icon('torch', 18),
+    h('span', { class: 'main small inline' }, `Your top sets run about ${fmt1(cb.high.pct).replace('.0', '')}% heavier with 40 g+ carbs in the 3 hours before. ${fmt0(carbs)} g in the last 3 hours.`));
 }
 
 function rerender(root) { state.stale = true; render(root); }

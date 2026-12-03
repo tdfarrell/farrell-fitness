@@ -101,7 +101,7 @@ function route_admin_users_signout(int $uid, string $m) {
 const USER_TABLES = ['auth_tokens', 'foods', 'diary_entries', 'days', 'weights', 'exercises', 'routines', 'checkins', 'whoop_tokens', 'whoop_daily',
     'whoop_workouts', 'meal_plans', 'cardio', 'health_items', 'health_doses', 'labs', 'glucose', 'measurements', 'habits', 'habit_logs', 'journal',
     'med_doses', 'progress_photos', 'push_subscriptions', 'reminder_log', 'sync_keys', 'drinks', 'rest_alarms',
-    'stretches', 'stretch_routines', 'stretch_sessions', 'workout_schedule'];
+    'stretches', 'stretch_routines', 'stretch_sessions', 'workout_schedule', 'health_daily', 'hr_minutes'];
 
 function delete_user_data(int $id): void {
     q('DELETE FROM workout_sets WHERE workout_id IN (SELECT id FROM workouts WHERE user_id = ?)', [$id]);

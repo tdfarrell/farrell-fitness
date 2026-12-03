@@ -54,6 +54,7 @@ export function parentOf(name, p = []) {
     case 'body': return p.length ? '#/body' : '#/more';
     case 'settings': return p.length ? '#/settings' : '#/more';
     case 'users': return '#/settings';
+    case 'insights': return p.length ? '#/insights' : '#/more';
     case 'report': return p.length ? '#/report' : '#/more';
     default: return '#/more';
   }
@@ -83,6 +84,8 @@ export function labelFor(hash) {
   if (name === 'settings' && p[0] === 'sync') return 'Reminders and sync';
   if (name === 'settings' && p[0] === 'rest') return 'Rest timer';
   if (name === 'report' && p.length) return 'Weekly report';
+  if (name === 'insights' && p[0] === 'expenditure') return 'What moved expenditure';
+  if (name === 'insights' && p[0] === 'fueling') return 'Fueling';
   if (name === 'plans' && p.length) return 'Meal plan';
   return NAMES[name] || 'Back';
 }

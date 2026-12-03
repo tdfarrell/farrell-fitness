@@ -1,7 +1,8 @@
 // Train overview: what's next, this week, 12-week trends, a month calendar, recent sessions and records.
 import { h, icon, fmt0, fmt1, todayISO, shortDate, relDay, openSheet, recoveryColor, relDayLc } from '../ui.js';
 import { get } from '../api.js';
-import { state, loadSummary, wUnit, toDisplayW, liftDisplay } from '../store.js';
+import { state, loadSummary, wUnit, toDisplayW, liftDisplay, whoopOn } from '../store.js';
+import { loadDaytime } from '../daytime.js';
 import { pageHead } from '../components.js';
 import { chart, dateTicks } from '../charts.js';
 import { addDays } from '../tdee.js';
@@ -23,12 +24,13 @@ export async function render(root) {
   const schFrom = [month, ws0].sort()[0];
   const monthEnd = addDays(addMonths(month, 1), -1);
   const schTo = [monthEnd, addDays(today, 28)].sort()[1];
-  const [data, stats, rt, sch, st] = await Promise.all([
+  const [data, stats, rt, sch, st, day] = await Promise.all([
     get('insights/data', { from, to: today }),
     get('training/stats', { from: addDays(today, -84) }),
     get('routines'),
     loadSchedule(schFrom, schTo).catch(() => ({ schedule: [], occurrences: [] })),
     get('stretch').catch(() => ({ routines: [] })),
+    loadDaytime().catch(() => null),
   ]);
   const occs = sch.occurrences;
   const stretchName = Object.fromEntries(st.routines.map(r => [r.id, r.name]));
@@ -36,7 +38,9 @@ export async function render(root) {
   const refresh = () => render(root);
   const byDay = data.days;
   const tday = summary.days[summary.days.length - 1];
-  const recovery = tday.whoop?.recovery ?? null;
+  const recovery = whoopOn() ? tday.whoop?.recovery ?? null : null;
+  // Heads-up for the next session: resting HR above your normal, and lifts that have stalled.
+  const fatigue = fatigueNote(day);
 
   // Next routine: the one you've gone longest without.
   const lastDone = {};
@@ -69,6 +73,7 @@ export async function render(root) {
         h('span', { class: 'num', style: { fontSize: '30px', color: recovery >= 67 ? 'var(--deep-green)' : recoveryColor(recovery) } }, `${recovery}%`),
         h('span', { class: 'tiny on-deep-muted' }, 'recovery')) : null),
     recovery != null && recovery < 34 && nextOcc.date === today ? h('p', { class: 'small on-deep-muted' }, 'Recovery is low today. A lighter session, or moving this one, may suit you better.') : null,
+    fatigue && nextOcc.date === today ? h('p', { class: 'small on-deep-muted fatigue-note' }, h('span', { class: 'fn-dot', 'aria-hidden': 'true' }), fatigue) : null,
     h('div', { class: 'next-actions three' },
       h('a', { class: 'btn kcal', href: startHref(nextOcc) }, 'Start'),
       h('button', { class: 'btn outline-light', onclick: () => moveSheet(nextOcc, refresh) }, 'Move'),
@@ -85,6 +90,7 @@ export async function render(root) {
         h('span', { class: 'num', style: { fontSize: '30px', color: recovery >= 67 ? 'var(--deep-green)' : recoveryColor(recovery) } }, `${recovery}%`),
         h('span', { class: 'tiny on-deep-muted' }, 'recovery')) : null),
     recovery != null && recovery < 34 ? h('p', { class: 'small on-deep-muted' }, 'Recovery is low today. A lighter session or a walk may suit you better.') : null,
+    fatigue ? h('p', { class: 'small on-deep-muted fatigue-note' }, h('span', { class: 'fn-dot', 'aria-hidden': 'true' }), fatigue) : null,
     h('div', { class: 'next-actions' },
       h('a', { class: 'btn kcal', href: `#/train/new?routine=${next.id}` }, `Start ${next.name}`),
       h('button', { class: 'btn outline-light', onclick: () => pickRoutine(routines) }, 'Other routine')))
@@ -154,7 +160,7 @@ export async function render(root) {
   const trendCard = h('section', { class: 'card', 'aria-label': 'Last 12 weeks' },
     h('div', { class: 'card-head', style: { alignItems: 'center' } }, h('h2', null, '12 weeks'),
       h('div', { class: 'segmented', role: 'tablist', 'aria-label': 'Measure' },
-        [['volume', 'Volume'], ['sessions', 'Sessions'], ['distance', 'Distance'], ['strain', 'Strain']].map(([k, l]) =>
+        [['volume', 'Volume'], ['sessions', 'Sessions'], ['distance', 'Distance'], ...(whoopOn() ? [['strain', 'Strain']] : [])].map(([k, l]) =>
           h('button', { role: 'tab', 'aria-selected': String(measure === k), onclick: () => { measure = k; refresh(); } }, l)))),
     !series.values.some(v => v) ? h('p', { class: 'note' }, measure === 'strain' ? 'Connect WHOOP to see weekly strain.' : 'Log workouts and cardio and your weekly trend shows up here.') : chart({ n: weeks.length, w: 640, h: 170, yMin: 0, bars: [{ values: series.values, colorFn: (v, i) => (i === weeks.length - 1 ? 'var(--kcal)' : 'var(--lift)') }],
       xLabels: dateTicks(weeks.map(w => w.week), 3), yFormat: series.fmt, label: `${series.label} for 12 weeks: ${series.values.map(v => (v == null ? 'none' : series.fmt(v))).join(', ')}` }),
@@ -226,8 +232,91 @@ export async function render(root) {
     h('div', { class: 'stack' },
       trainSwitch('overview'),
       h('div', { class: 'row' },
-        h('div', { class: 'grow-3 stack' }, nextCard, weekCard, comingCard, trendCard),
+        h('div', { class: 'grow-3 stack' }, nextCard, fatigueCard(day), strengthCard(day), activeCard(day), weekCard, comingCard, trendCard),
         h('div', { class: 'grow-2 stack' }, calendar, recent, records))));
+}
+
+function fatigueNote(day) {
+  const r = day?.rhr, st = day?.stalled?.[0];
+  if (!r?.elevated && !st) return null;
+  const up = r?.elevated && r.now != null ? Math.round(r.now - r.normal.median) : null;
+  if (up && st) return `Resting HR is ${up} above your normal and ${st.name.toLowerCase()} has stalled. Fine to train; keep an eye on it.`;
+  if (up) return `Resting HR is ${up} above your normal. Fine to train; ease off if warm-ups feel heavy.`;
+  return null;
+}
+
+/** Resting heart rate over 30 days against your normal band, plus stalled lifts. */
+function fatigueCard(day) {
+  const r = day?.rhr;
+  const vals = r?.days?.map(x => x.rhr) || [];
+  if (vals.filter(v => v != null).length < 7) return null;
+  const st = day.stalled || [];
+  const watch = r.elevated || st.length > 0;
+  const lo = Math.min(...vals.filter(v => v != null), r.normal?.low ?? 99) - 3, hi = Math.max(...vals.filter(v => v != null), r.normal?.high ?? 0) + 3;
+  const W = 358, H = 120, Y = (v) => 8 + ((hi - v) / (hi - lo)) * 96, X = (i) => 32 + i * ((W - 40) / (vals.length - 1));
+  const svg = h('svg', { class: 'chart', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `Resting heart rate over 30 days${r.normal ? `, your normal ${r.normal.low} to ${r.normal.high}` : ''}, now ${fmt0(r.now)}` });
+  if (r.normal) {
+    svg.append(h('rect', { x: 32, y: Y(r.normal.high), width: W - 40, height: Y(r.normal.low) - Y(r.normal.high), fill: 'var(--tint-primary)', rx: 4 }));
+    svg.append(h('text', { x: W - 10, y: Y(r.normal.low) + 13, 'text-anchor': 'end' }, 'your normal'));
+  }
+  for (const t of [Math.ceil(lo / 5) * 5, Math.floor(hi / 5) * 5]) svg.append(h('text', { x: 0, y: Y(t) + 4 }, String(t)));
+  const pts = vals.map((v, i) => (v == null ? null : `${X(i)},${Y(v)}`)).filter(Boolean);
+  svg.append(h('polyline', { points: pts.join(' '), fill: 'none', stroke: 'var(--primary)', 'stroke-width': 2, 'stroke-linejoin': 'round' }));
+  const lastI = vals.map((v, i) => (v == null ? -1 : i)).filter(i => i >= 0).pop();
+  svg.append(h('circle', { cx: X(lastI), cy: Y(vals[lastI]), r: 4.5, fill: r.elevated ? 'var(--kcal)' : 'var(--primary)' }));
+  return h('section', { class: 'card', 'aria-label': 'Fatigue check' },
+    h('div', { class: 'card-head', style: { alignItems: 'center' } }, h('h2', null, 'Fatigue check'), h('span', { class: 'badge' + (watch ? ' warn' : ' ok') }, watch ? 'Watch' : 'Normal')),
+    h('span', { class: 'small muted' }, 'Daytime resting heart rate, 30 days'),
+    svg,
+    h('div', { class: 'grid-2' },
+      h('div', { class: 'stat' }, h('span', { class: 'num', style: { fontSize: '22px' } }, r.now != null ? `${fmt0(r.now)} bpm` : '-'), h('span', { class: 'label' }, r.normal ? `Today, normal ${r.normal.low} to ${r.normal.high}` : 'Today')),
+      st.length ? h('div', { class: 'stat' }, h('span', { class: 'num', style: { fontSize: '22px' } }, `${st[0].sessions} sessions`), h('span', { class: 'label' }, `${st[0].name} e1RM flat at ${liftDisplay(st[0].e1rm_kg)} ${wUnit()}`)) : null),
+    watch ? h('p', { class: 'note small' }, r.elevated && st.length ? 'If both stay put for a few more days, a lighter week usually helps. Nothing to change today.' : r.elevated ? 'One high stretch is common after travel, drinks or a hard week. Check again in a few days.' : 'A lift can stall for a few sessions. Hold the weight, or try the next steps on Strength.') : null,
+    watch ? h('a', { class: 'btn sm', href: '#/train/schedule', style: { alignSelf: 'flex-start' } }, 'Plan a lighter week') : null);
+}
+
+/** Estimated max for your top lifts divided by trend weight, with a 6-week sparkline. */
+function strengthCard(day) {
+  const rel = day?.relative;
+  const lifts = (rel?.lifts || []).filter(l => l.ratio != null);
+  if (!lifts.length || !rel.trend_kg) return null;
+  const held = lifts.every(l => (l.change_pct ?? 0) >= -1);
+  const spark = (vals) => {
+    const v = vals.filter(x => x != null);
+    if (v.length < 2) return null;
+    const mn = Math.min(...v), mx = Math.max(...v);
+    const pts = vals.map((x, i) => (x == null ? null : `${(4 + i * (88 / (vals.length - 1))).toFixed(1)},${(24 - ((x - mn) / (mx - mn || 1)) * 20).toFixed(1)}`)).filter(Boolean);
+    return h('svg', { viewBox: '0 0 96 28', width: 96, height: 28, 'aria-hidden': 'true' }, h('polyline', { points: pts.join(' '), fill: 'none', stroke: 'var(--primary)', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+  };
+  return h('section', { class: 'card', 'aria-label': 'Strength for your bodyweight', style: { gap: '4px' } },
+    h('div', { class: 'card-head', style: { alignItems: 'center' } }, h('h2', null, 'Strength for your weight'), h('span', { class: 'badge' + (held ? ' ok' : ' warn') }, held ? 'Held' : 'Slipping')),
+    h('span', { class: 'small muted' }, `Estimated one-rep max ÷ trend weight (${fmt1(toDisplayW(rel.trend_kg))} ${wUnit()}${rel.change_kg != null && Math.abs(rel.change_kg) >= 0.3 ? `, ${rel.change_kg < 0 ? 'down' : 'up'} ${fmt1(Math.abs(toDisplayW(rel.change_kg)))} in 6 weeks` : ''})`),
+    h('div', { class: 'list' }, lifts.map(l => h('div', { class: 'list-row' },
+      h('div', { class: 'main' }, h('span', { class: 'title' }, l.name), h('span', { class: 'small muted' }, `${liftDisplay(l.e1rm_kg)} ${wUnit()} e1RM`)),
+      spark(l.series),
+      h('div', { class: 'stat', style: { alignItems: 'flex-end', minWidth: '56px' } }, h('span', { class: 'num', style: { fontSize: '20px' } }, `${l.ratio.toFixed(2)}×`),
+        h('span', { class: 'label' }, l.change_pct == null ? '' : `${l.change_pct >= 0 ? '+' : '−'}${fmt0(Math.abs(l.change_pct))}%`))))));
+}
+
+/** Apple Watch exercise minutes this week, moderate and vigorous, against the 150-minute guideline. */
+function activeCard(day) {
+  const wk = day?.active?.week;
+  if (!wk || !wk.some(d => d.minutes != null)) return null;
+  const total = wk.reduce((a, d) => a + (d.minutes || 0), 0), vig = wk.reduce((a, d) => a + (d.vigorous || 0), 0);
+  const max = Math.max(60, ...wk.map(d => d.minutes || 0));
+  const names = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  return h('section', { class: 'card', 'aria-label': 'Active minutes this week' },
+    h('div', { class: 'card-head' }, h('h2', null, 'Active minutes'), h('span', null, h('span', { class: 'num', style: { fontSize: '26px' } }, fmt0(total)), h('span', { class: 'small muted' }, ' of 150'))),
+    h('div', { class: 'mini-bars', role: 'img', 'aria-label': `This week by day: ${wk.filter(d => d.minutes != null).map((d, i) => `${names[i]} ${d.minutes}`).join(', ')} minutes. ${vig} minutes vigorous.` },
+      wk.map((d, i) => h('span', { class: 'mb' },
+        h('span', { class: 'mb-stack' },
+          h('span', { style: { height: `${((d.vigorous || 0) / max) * 80}px`, background: 'var(--kcal)' } }),
+          h('span', { style: { height: `${(Math.max(0, (d.minutes || 0) - (d.vigorous || 0)) / max) * 80}px`, background: 'var(--primary)' } })),
+        h('span', { class: 'tiny muted' }, 'MTWTFSS'[i])))),
+    h('div', { class: 'legend' },
+      h('span', null, h('i', { style: { width: '10px', height: '10px', borderRadius: '2px', background: 'var(--primary)' } }), 'Moderate'),
+      h('span', null, h('i', { style: { width: '10px', height: '10px', borderRadius: '2px', background: 'var(--kcal)' } }), 'Vigorous'),
+      h('span', null, 'From Apple Watch exercise minutes')));
 }
 
 function pickRoutine(routines) {

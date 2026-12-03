@@ -37,7 +37,7 @@ function loose_number($v): ?float {
 /** Shortcuts dates come in many shapes; anything strtotime understands works. Defaults to today. */
 function loose_date($v): string {
     if (!is_string($v) || trim($v) === '') return today();
-    $v = trim(str_replace([' at ', ' um '], ' ', $v));
+    $v = trim(str_replace(["\u{202F}", "\u{00A0}", ' at ', ' um '], ' ', $v));
     if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $v)) return $v;
     $t = strtotime($v);
     if ($t === false) fail(400, "Couldn't read the date \"$v\". Use Format Date with ISO 8601 in the Shortcut.");
@@ -51,18 +51,22 @@ function loose_date($v): string {
  * The newest reading for a day wins. A weight you typed in yourself for the same day is replaced.
  */
 function route_sync_scale(): array {
-    if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') fail(405, 'Use POST');
-    $ip = client_ip();
-    q('DELETE FROM login_attempts WHERE ts < ?', [time() - 900]);
-    if ((int) q_val('SELECT COUNT(*) FROM login_attempts WHERE ip = ?', [$ip]) >= 8) fail(429, 'Too many attempts. Wait 15 minutes.');
-    $auth = $_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '';
-    $key = preg_match('/^Bearer\s+(\S+)$/i', $auth, $m) ? $m[1] : (string) param('key', '');
-    $row = $key !== '' ? q_one('SELECT * FROM sync_keys WHERE key_hash = ?', [hash('sha256', $key)]) : null;
-    if (!$row) { db_insert('login_attempts', ['ip' => $ip, 'ts' => time()]); fail(401, 'Unknown sync key. Make a new one in Settings > Reminders and sync.'); }
+    $row = sync_key_row();
     $uid = (int) $row['user_id'];
-
     $samples = param('samples');
     $samples = is_array($samples) ? array_slice($samples, 0, 400) : [body() ?: $_GET];
+    $saved = save_scale_samples($uid, $samples);
+    q('UPDATE sync_keys SET last_used_at = ?, uses = uses + 1 WHERE id = ?', [time(), $row['id']]);
+    $n = count($saved);
+    $last = end($saved);
+    $lb = (get_settings($uid)['units'] ?? 'imperial') === 'imperial';
+    return ['ok' => true, 'saved' => $n, 'message' => $n === 1
+        ? sprintf('Saved %.1f %s for %s', $lb ? $last['weight_kg'] * 2.20462 : $last['weight_kg'], $lb ? 'lb' : 'kg', $last['date'])
+        : "Saved $n weigh-ins"];
+}
+
+/** Saves scale readings ({weight, unit, date, body_fat}); the newest reading for a day wins. */
+function save_scale_samples(int $uid, array $samples, bool $required = true): array {
     $saved = [];
     foreach ($samples as $s) {
         if (!is_array($s)) continue;
@@ -79,12 +83,6 @@ function route_sync_scale(): array {
         db_upsert('weights', ['user_id' => $uid, 'date' => $date], ['weight_kg' => round($kg, 3), 'body_fat' => $bf === null ? null : round($bf, 1), 'source' => 'scale']);
         $saved[$date] = ['date' => $date, 'weight_kg' => round($kg, 2), 'body_fat' => $bf];
     }
-    if (!$saved) fail(400, 'No weight in the request. Send {"weight": 195.8, "unit": "lb"}.');
-    q('UPDATE sync_keys SET last_used_at = ?, uses = uses + 1 WHERE id = ?', [time(), $row['id']]);
-    $n = count($saved);
-    $last = end($saved);
-    $lb = (get_settings($uid)['units'] ?? 'imperial') === 'imperial';
-    return ['ok' => true, 'saved' => $n, 'message' => $n === 1
-        ? sprintf('Saved %.1f %s for %s', $lb ? $last['weight_kg'] * 2.20462 : $last['weight_kg'], $lb ? 'lb' : 'kg', $last['date'])
-        : "Saved $n weigh-ins"];
+    if (!$saved && $required) fail(400, 'No weight in the request. Send {"weight": 195.8, "unit": "lb"}.');
+    return $saved;
 }

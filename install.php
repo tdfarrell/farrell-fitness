@@ -57,7 +57,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'base_url' => rtrim($in('base_url', $guessBase), '/'),
                     'timezone' => in_array($in('timezone'), timezone_identifiers_list(), true) ? $in('timezone') : 'America/New_York',
                     'usda_api_key' => $in('usda_api_key') ?: 'DEMO_KEY',
-                    'whoop' => ['client_id' => $in('whoop_client_id'), 'client_secret' => $in('whoop_client_secret')],
+                    // WHOOP is switched off. Set enabled to true and fill in the developer app to bring it back.
+                    'whoop' => ['enabled' => false, 'client_id' => '', 'client_secret' => ''],
                     'cron_secret' => bin2hex(random_bytes(24)),
                 ];
             }
@@ -109,7 +110,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <p>Your account and database are ready.</p>
     <p><strong>Next, delete <code>install.php</code> from the server</strong> (it's locked now, but there's no reason to keep it).</p>
     <h2 style="margin-top:20px">Scheduled task</h2>
-    <p>One cron job runs reminders, the hourly WHOOP sync and the nightly backup. In cPanel, open Cron Jobs, set it to run every 15 minutes (minute <code>*/15</code>, every hour, day, month and weekday), and use this command:</p>
+    <p>One cron job runs reminders and the nightly backup. In cPanel, open Cron Jobs, set it to run every 15 minutes (minute <code>*/15</code>, every hour, day, month and weekday), and use this command:</p>
     <p><code>curl -s "<?= h($done['base_url']) ?>/api/?r=cron/tick&amp;key=<?= h($done['cron_secret']) ?>" &gt;/dev/null</code></p>
     <p class="hint">This key is also saved in api/config.php as cron_secret.</p>
     <p style="margin-top:20px"><a href="./">Open the app and sign in</a></p>
@@ -139,12 +140,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       <select id="units" name="units"><option value="imperial">Pounds</option><option value="metric">Kilograms</option></select>
     </section>
     <section>
-      <h2>Food database and WHOOP</h2>
+      <h2>Food database</h2>
       <label for="usda_api_key">USDA FoodData Central API key</label><input id="usda_api_key" name="usda_api_key" value="<?= h($_POST['usda_api_key'] ?? '') ?>" placeholder="Free at fdc.nal.usda.gov/api-key-signup">
       <p class="hint">Leave blank to use the shared demo key for now; it's limited to about 30 searches an hour.</p>
-      <label for="whoop_client_id">WHOOP client ID</label><input id="whoop_client_id" name="whoop_client_id" value="<?= h($_POST['whoop_client_id'] ?? '') ?>">
-      <label for="whoop_client_secret">WHOOP client secret</label><input id="whoop_client_secret" name="whoop_client_secret" type="password">
-      <p class="hint">From developer.whoop.com. Set the app's redirect URL to <code><?= h($guessBase) ?>/api/?r=whoop/callback</code>. You can add these later in api/config.php.</p>
     </section>
     <?php endif; ?>
     <section>

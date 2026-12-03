@@ -10,7 +10,7 @@ function default_habits(): array {
     return [
         ['Brush teeth', 'morning', 'check', null], ['Weigh in', 'morning', 'weigh_in', null], ['Meds and supplements', 'morning', 'meds', null],
         ['7+ hours of sleep', 'morning', 'sleep', 7],
-        ['10,000 steps', 'day', 'steps', 10000], ['Time outside', 'day', 'minutes', 30], ['Stretch', 'day', 'mobility', 10],
+        ['9,000 steps', 'day', 'steps', 9000], ['Time outside', 'day', 'minutes', 30], ['Stretch', 'day', 'mobility', 10],
         ['Brush teeth', 'evening', 'check', null], ['Floss', 'evening', 'check', null], ['Journal', 'evening', 'journal', null],
     ];
 }
@@ -19,6 +19,7 @@ function seed_habits(int $uid): void {
     $s = get_settings($uid);
     if (!empty($s['habits_seeded']) || (int) q_val('SELECT COUNT(*) FROM habits WHERE user_id = ?', [$uid]) > 0) return;
     foreach (default_habits() as $i => [$name, $slot, $kind, $target]) {
+        if ($kind === 'sleep' && !whoop_enabled()) continue;
         db_insert('habits', ['user_id' => $uid, 'name' => $name, 'slot' => $slot, 'kind' => $kind, 'target' => $target, 'active' => 1, 'position' => $i, 'created_at' => time()]);
     }
     $raw = q_val('SELECT settings FROM users WHERE id = ?', [$uid]);
@@ -41,8 +42,11 @@ function habit_status(int $uid, array $habits, string $from, string $to): array 
     foreach (q_all('SELECT habit_id, date, done, value FROM habit_logs WHERE user_id = ? AND date BETWEEN ? AND ?', [$uid, $from, $to]) as $l) {
         $logs[$l['date']][(int) $l['habit_id']] = ['done' => (bool) $l['done'], 'value' => $l['value'] === null ? null : (float) $l['value']];
     }
+    // Steps come from Apple Health; WHOOP (when it's turned on) fills days Health hasn't sent.
     $whoop = [];
-    foreach (q_all('SELECT date, step_count, sleep_hours FROM whoop_daily WHERE user_id = ? AND date BETWEEN ? AND ?', [$uid, $from, $to]) as $w) $whoop[$w['date']] = $w;
+    if (whoop_enabled()) foreach (q_all('SELECT date, step_count, sleep_hours FROM whoop_daily WHERE user_id = ? AND date BETWEEN ? AND ?', [$uid, $from, $to]) as $w) $whoop[$w['date']] = $w;
+    $ahSteps = [];
+    foreach (q_all('SELECT date, steps FROM health_daily WHERE user_id = ? AND date BETWEEN ? AND ? AND steps IS NOT NULL', [$uid, $from, $to]) as $r) $ahSteps[$r['date']] = (float) $r['steps'];
     $weighed = array_flip(array_column(q_all('SELECT date FROM weights WHERE user_id = ? AND date BETWEEN ? AND ?', [$uid, $from, $to]), 'date'));
     $food = array_flip(array_column(q_all('SELECT DISTINCT date FROM diary_entries WHERE user_id = ? AND date BETWEEN ? AND ?', [$uid, $from, $to]), 'date'));
     $journal = array_flip(array_column(q_all('SELECT date FROM journal WHERE user_id = ? AND date BETWEEN ? AND ?', [$uid, $from, $to]), 'date'));
@@ -67,8 +71,9 @@ function habit_status(int $uid, array $habits, string $from, string $to): array 
             $auto = null; $source = null; $due = null;
             switch ($h['kind']) {
                 case 'steps':
-                    $steps = isset($whoop[$d]['step_count']) && $whoop[$d]['step_count'] !== null ? (float) $whoop[$d]['step_count'] : null;
-                    if ($steps !== null) { $value = $steps; $auto = $steps >= ($h['target'] ?: 10000); $source = 'whoop'; }
+                    $src = isset($ahSteps[$d]) ? 'health' : 'whoop';
+                    $steps = $ahSteps[$d] ?? (isset($whoop[$d]['step_count']) && $whoop[$d]['step_count'] !== null ? (float) $whoop[$d]['step_count'] : null);
+                    if ($steps !== null) { $value = $steps; $auto = $steps >= ($h['target'] ?: 10000); $source = $src; }
                     break;
                 case 'sleep':
                     $hrs = isset($whoop[$d]['sleep_hours']) && $whoop[$d]['sleep_hours'] !== null ? (float) $whoop[$d]['sleep_hours'] : null;
@@ -111,6 +116,8 @@ function route_habits(int $uid, string $m) {
     $days = max(7, min(120, (int) param('days', 63)));
     $from = date('Y-m-d', strtotime("$date -" . ($days - 1) . ' days'));
     $all = array_map('habit_out', q_all('SELECT * FROM habits WHERE user_id = ? ORDER BY position, id', [$uid]));
+    // Sleep has no source while WHOOP is off, so a sleep habit is hidden rather than left waiting.
+    if (!whoop_enabled()) $all = array_values(array_filter($all, fn($h) => $h['kind'] !== 'sleep'));
     $active = array_values(array_filter($all, fn($h) => $h['active']));
     $status = habit_status($uid, $active, $from, $date);
     $history = [];
@@ -182,7 +189,8 @@ function journal_out(?array $r): ?array {
 
 /** A snapshot of the day saved with each entry, so patterns are visible later. */
 function journal_context(int $uid, string $date): array {
-    $w = q_one('SELECT recovery, sleep_hours, strain, step_count FROM whoop_daily WHERE user_id = ? AND date = ?', [$uid, $date]) ?: [];
+    $w = whoop_enabled() ? (q_one('SELECT recovery, sleep_hours, strain, step_count FROM whoop_daily WHERE user_id = ? AND date = ?', [$uid, $date]) ?: []) : [];
+    $ah = q_one('SELECT steps, rhr FROM health_daily WHERE user_id = ? AND date = ?', [$uid, $date]) ?: [];
     $kcal = q_val('SELECT SUM(kcal) FROM diary_entries WHERE user_id = ? AND date = ?', [$uid, $date]);
     $lifts = array_column(q_all('SELECT name FROM workouts WHERE user_id = ? AND date = ?', [$uid, $date]), 'name');
     $cardio = array_map(fn($s) => $s['activity'] . ($s['distance_m'] ? ' ' . round($s['distance_m'] / 1609.344, 1) . ' mi' : ''), cardio_sessions($uid, $date, $date));
@@ -191,7 +199,8 @@ function journal_context(int $uid, string $date): array {
         'recovery' => isset($w['recovery']) ? (int) $w['recovery'] : null,
         'sleep_hours' => isset($w['sleep_hours']) ? (float) $w['sleep_hours'] : null,
         'strain' => isset($w['strain']) ? (float) $w['strain'] : null,
-        'steps' => isset($w['step_count']) ? (int) $w['step_count'] : null,
+        'steps' => isset($ah['steps']) ? (int) $ah['steps'] : (isset($w['step_count']) ? (int) $w['step_count'] : null),
+        'rhr' => isset($ah['rhr']) ? (float) $ah['rhr'] : null,
         'kcal' => $kcal === null ? null : round((float) $kcal),
         'workouts' => array_values(array_merge($lifts, $cardio)),
         'habits_done' => count(array_filter($habitRow, fn($x) => $x['done'])), 'habits_total' => count($habitRow),

@@ -1,7 +1,8 @@
 // Weekly report: Monday to Sunday at a glance. Also sent as a Sunday notification when reminders are on.
 import { h, icon, fmt0, fmt1, todayISO, shortDate, hoursMin, toast } from '../ui.js';
 import { get, post } from '../api.js';
-import { state, loadSummary, wUnit, toDisplayW, liftDisplay, markStale } from '../store.js';
+import { state, loadSummary, wUnit, toDisplayW, liftDisplay, markStale, whoopOn } from '../store.js';
+import { stepFloor } from '../daytime.js';
 import { pageHead, loading } from '../components.js';
 import { chart } from '../charts.js';
 import { fmtHold } from '../hold.js';
@@ -17,7 +18,7 @@ export async function render(root, params) {
   const { summary, model, targets, settings } = state;
   const today = todayISO();
   const anchor = /^\d{4}-\d{2}-\d{2}$/.test(params[0] || '') ? params[0] : today;
-  const r = await get('report/week', { date: anchor });
+  const [r, ins] = await Promise.all([get('report/week', { date: anchor }), get('insights/data', { from: addDays(weekStart(anchor), -84), to: addDays(weekStart(anchor), 6) }).catch(() => ({ days: {} }))]);
   const from = r.from, to = r.to, through = r.through;
   const ctx = { checkins: summary.checkins, settings, current: targets };
   const days = summary.days.filter(d => d.date >= from && d.date <= to);
@@ -37,6 +38,8 @@ export async function render(root, params) {
   const sleepNow = mean(whoopDays.map(w => w.sleep_hours)), needNow = mean(whoopDays.map(w => w.sleep_need_hours));
   const best = done.filter(d => d.whoop?.recovery != null).sort((a, b) => b.whoop.recovery - a.whoop.recovery)[0];
   const t = r.training, p = r.previous;
+  const stepsNow = mean(done.map(d => d.ah?.steps ?? null)), stepsPrev = mean(prevDays.map(d => d.ah?.steps ?? null));
+  const activeNow = done.some(d => d.ah?.exercise_min != null) ? done.reduce((a, d) => a + (d.ah?.exercise_min || 0), 0) : null;
 
   // One-line summary.
   const bits = [];
@@ -82,8 +85,13 @@ export async function render(root, params) {
       tile(String(t.lifts), t.lifts === 1 ? 'Lifting session' : 'Lifting sessions', delta(t.lifts, p.lifts, fmt0), t.lifts >= p.lifts),
       tile(`${fmt0(toDisplayW(t.volume_kg))}`, `${wUnit()} lifted`, pct(t.volume_kg, p.volume_kg), t.volume_kg >= p.volume_kg),
       tile(t.distance_m ? fmtDist(t.distance_m) : String(t.cardio), t.distance_m ? `Cardio, ${t.cardio} session${t.cardio === 1 ? '' : 's'}` : 'Cardio sessions', t.distance_m || p.distance_m ? delta(toDist(t.distance_m), toDist(p.distance_m), fmt1, ` ${distUnit()}`) : null, t.distance_m >= p.distance_m),
-      tile(recNow == null ? '-' : `${fmt0(recNow)}%`, 'Avg recovery', delta(recNow, recPrev, fmt0), recNow >= recPrev),
-      tile(sleepNow == null ? '-' : hoursMin(sleepNow), 'Avg sleep', needNow ? `${fmt0(sleepNow / needNow * 100)}% of need` : null, null),
+      ...(whoopOn() ? [
+        tile(recNow == null ? '-' : `${fmt0(recNow)}%`, 'Avg recovery', delta(recNow, recPrev, fmt0), recNow >= recPrev),
+        tile(sleepNow == null ? '-' : hoursMin(sleepNow), 'Avg sleep', needNow ? `${fmt0(sleepNow / needNow * 100)}% of need` : null, null),
+      ] : [
+        tile(stepsNow == null ? '-' : fmt0(stepsNow), 'Steps, daily average', delta(stepsNow, stepsPrev, fmt0), stepsNow >= stepsPrev),
+        tile(activeNow == null ? '-' : fmt0(activeNow), 'Active minutes', activeNow != null ? `of 150` : null, activeNow != null ? activeNow >= 150 : null),
+      ]),
       tile(habitsNow == null ? '-' : `${fmt0(habitsNow)}%`, 'Habits done', habitsPrev != null && habitsNow != null ? delta(habitsNow, habitsPrev, fmt0, ' pts') : null, habitsNow >= habitsPrev)));
 
   const wins = [
@@ -91,7 +99,7 @@ export async function render(root, params) {
       : x.kind === 'hold' ? ['trophy', `${x.name}: longest hold yet, ${fmtHold(x.duration_s)}${x.weight_kg ? ` at +${liftDisplay(x.weight_kg)} ${wUnit()}` : ''}`]
       : x.kind === 'pace' ? ['trophy', `${x.name}: best pace yet, ${fmtPace(x.name, x.distance_m, x.sec_per_km * x.distance_m / 1000)}`]
       : ['trophy', `${x.name}: longest yet, ${fmtDist(x.distance_m)}`]),
-    best ? ['pulse', `Best recovery ${new Date(best.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long' })}, ${best.whoop.recovery}%${best.whoop.sleep_hours ? ` after ${hoursMin(best.whoop.sleep_hours)} of sleep` : ''}`] : null,
+    best && whoopOn() ? ['pulse', `Best recovery ${new Date(best.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long' })}, ${best.whoop.recovery}%${best.whoop.sleep_hours ? ` after ${hoursMin(best.whoop.sleep_hours)} of sleep` : ''}`] : null,
     done.filter(d => d.weight_kg).length === done.length && done.length >= 5 ? ['weight', `Weighed in every day`] : null,
   ].filter(Boolean);
   const winsCard = wins.length ? h('section', { class: 'card', 'aria-label': 'Highlights', style: { gap: 0 } },
@@ -108,7 +116,67 @@ export async function render(root, params) {
     pageHead(`${md(from)} to ${md(to)}`, isCurrent ? 'This week' : 'Your week', [prevLink, nextLink]),
     h('div', { class: 'stack', style: { maxWidth: '820px' } },
       headline,
-      h('div', { class: 'row' }, h('div', { class: 'grow-3 stack' }, kcalCard, tiles), h('div', { class: 'grow-2 stack' }, winsCard,
+      h('div', { class: 'row' }, h('div', { class: 'grow-3 stack' }, kcalCard, tiles, weekendCard(summary.days, to, ctx), goodWeeksCard({ summary, model, settings, ctx, ins, from, to, through })), h('div', { class: 'grow-2 stack' }, winsCard,
         h('a', { class: 'linkcard', href: '#/insights' }, h('span', { style: { display: 'flex', flexDirection: 'column', gap: '2px' } }, h('span', { style: { fontWeight: 600 } }, 'Insights'), h('span', { class: 'small muted' }, 'Patterns across your weeks')), icon('right', 20)))),
       notify));
+}
+
+/** Weekdays against weekends over the 12 weeks to the end of this one: calories, steps and protein. */
+function weekendCard(allDays, to, ctx) {
+  const days = allDays.filter(d => d.date <= to && d.date > addDays(to, -84) && d.date < todayISO());
+  const isEnd = (d) => { const w = new Date(d.date + 'T12:00:00Z').getUTCDay(); return w === 0 || w === 6; };
+  const ok = (d) => (d.entries > 0 || d.status === 'fasted') && d.status !== 'exclude';
+  const pair = (name, get, filt, unit, worseHigher, color) => {
+    const a = mean(days.filter(d => !isEnd(d) && filt(d)).map(get)), b = mean(days.filter(d => isEnd(d) && filt(d)).map(get));
+    if (a == null || b == null) return null;
+    const diff = b - a, bad = worseHigher ? diff > 0 : diff < 0, max = Math.max(a, b) * 1.1;
+    return h('div', { class: 'ww-row' },
+      h('div', { class: 'kv' }, h('span', { style: { fontWeight: 600 } }, name),
+        h('span', { class: 'small', style: { fontWeight: 600, color: bad ? 'var(--warn-ink)' : 'var(--green)' } }, `${diff > 0 ? '+' : '−'}${fmt0(Math.abs(diff))} ${unit} on weekends`)),
+      h('div', { class: 'ww-bar' }, h('span', { class: 'tiny muted' }, 'Weekdays'), h('span', { class: 'ww-track', role: 'img', 'aria-label': `${name} on weekdays ${fmt0(a)}` }, h('span', { style: { width: `${(a / max) * 100}%`, background: color } })), h('span', { class: 'num small' }, fmt0(a))),
+      h('div', { class: 'ww-bar' }, h('span', { class: 'tiny muted' }, 'Weekends'), h('span', { class: 'ww-track', role: 'img', 'aria-label': `${name} on weekends ${fmt0(b)}` }, h('span', { style: { width: `${(b / max) * 100}%`, background: color } })), h('span', { class: 'num small' }, fmt0(b))));
+  };
+  const rows = [
+    pair('Calories', d => d.kcal, ok, 'kcal', true, 'var(--kcal)'),
+    pair('Steps', d => d.ah?.steps ?? null, d => d.ah?.steps != null, 'steps', false, 'var(--primary)'),
+    pair('Protein', d => d.protein, d => ok(d) && d.entries > 0, 'g', false, 'var(--red)'),
+  ].filter(Boolean);
+  if (!rows.length) return null;
+  return h('section', { class: 'card', 'aria-label': 'Weekdays against weekends' },
+    h('div', { class: 'card-head' }, h('h2', null, 'Weekdays against weekends'), h('span', { class: 'small muted' }, '12 weeks')), ...rows);
+}
+
+/** What your good weeks share: protein days, workouts, steps and logging, checked for this week. */
+function goodWeeksCard({ summary, model, settings, ctx, ins, from, to, through }) {
+  const floor = Math.min(8000, stepFloor(settings));
+  const goalKg = (settings.goal.type === 'lose' ? -1 : settings.goal.type === 'gain' ? 1 : 0) * (settings.goal.rate_pct / 100) * (model.trendKg || 80);
+  const trendAt = (d) => model.series.filter(s => s.date <= d && s.trend != null).pop()?.trend ?? null;
+  const week = (ws) => {
+    const end = addDays(ws, 6);
+    const ds = summary.days.filter(d => d.date >= ws && d.date <= end && d.date < todayISO());
+    const logged = ds.filter(d => (d.entries > 0 || d.status === 'fasted') && d.status !== 'exclude');
+    const protein = logged.filter(d => d.entries > 0 && d.protein >= targetsOn(d.date, ctx).protein - 10).length;
+    let workouts = 0, lifts = 0;
+    for (const [d, x] of Object.entries(ins.days || {})) if (d >= ws && d <= end) { lifts += x.lifts?.length || 0; workouts += (x.lifts?.length || 0) + (x.cardio?.length || 0); }
+    const steps = mean(ds.map(d => d.ah?.steps ?? null));
+    const a = trendAt(addDays(ws, -1)), b = trendAt(end);
+    const change = a != null && b != null ? b - a : null;
+    const onPace = change == null ? false : goalKg ? change / goalKg >= 0.7 && change / goalKg <= 1.5 : Math.abs(change) < 0.3;
+    return { protein, workouts, lifts, steps, logged: logged.length, days: ds.length, onPace,
+      checks: [protein >= 5, workouts >= 4, steps != null && steps >= floor, ds.length && logged.length === ds.length] };
+  };
+  const past = Array.from({ length: 10 }, (_, k) => week(addDays(weekStart(from), -7 * (k + 1)))).filter(w => w.days === 7);
+  const good = past.filter(w => w.onPace && w.lifts >= Math.max(1, settings.lift_days_goal || 3));
+  const allFour = good.filter(w => w.checks.every(Boolean)).length;
+  const now = week(from);
+  const items = [['Protein on 5+ days', `${now.protein} day${now.protein === 1 ? '' : 's'}`, now.checks[0]], ['4+ workouts', String(now.workouts), now.checks[1]],
+    [`${fmt0(floor)}+ step average`, now.steps == null ? 'no data' : fmt0(now.steps), now.checks[2]], ['Logged food every day', `${now.logged} of ${now.days || 7}`, now.checks[3]]];
+  return h('section', { class: 'card', 'aria-label': 'What your good weeks share' },
+    h('div', { class: 'card-head' }, h('h2', null, 'What your good weeks share'), h('span', { class: 'badge' }, `${items.filter(x => x[2]).length} of 4`)),
+    good.length >= 3 ? h('p', { class: 'note small' }, `Weeks you ${goalKg < 0 ? 'lost' : goalKg > 0 ? 'gained' : 'held'} at your goal rate and hit your lifts${allFour / good.length >= 0.6 ? ' usually had all four' : ` had all four ${allFour} times`}. ${good.length} of the last ${past.length}.`)
+      : h('p', { class: 'note small' }, 'Four habits that tend to go with weeks on target.'),
+    h('div', { class: 'list' }, items.map(([n, v, hit]) => h('div', { class: 'list-row' },
+      h('span', { class: 'gw-ic' + (hit ? ' ok' : ''), 'aria-hidden': 'true' }, icon(hit ? 'check' : 'close', 16)),
+      h('span', { class: 'main' }, h('span', { class: 'title' }, n), h('span', { class: 'sr' }, hit ? ', done' : ', missed')),
+      h('span', { class: 'num small' }, v)))));
 }

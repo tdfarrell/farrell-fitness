@@ -15,14 +15,17 @@ return [
     // Public URL of the app, no trailing slash, e.g. https://fit.example.com or https://example.com/fitness
     'base_url' => 'https://fit.example.com',
 
-    // Your timezone; used to decide what "today" is for WHOOP cycles and check-ins.
+    // Your timezone; used to decide what "today" is for check-ins, reminders and Apple Health days.
     'timezone' => 'America/New_York',
 
     // USDA FoodData Central key (free): https://fdc.nal.usda.gov/api-key-signup
     'usda_api_key' => 'DEMO_KEY',
 
-    // WHOOP developer app: https://developer.whoop.com  (Redirect URL = base_url + /api/?r=whoop/callback)
+    // WHOOP is switched off: nothing reads from it and its screens are hidden. To bring it back, set
+    // enabled to true and fill in a developer app from https://developer.whoop.com
+    // (Redirect URL = base_url + /api/?r=whoop/callback).
     'whoop' => [
+        'enabled'       => false,
         'client_id'     => '',
         'client_secret' => '',
     ],

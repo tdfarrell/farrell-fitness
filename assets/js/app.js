@@ -65,6 +65,8 @@ async function route() {
   if (state.user.must_change_pw) { document.body.classList.add('logged-out'); renderSetPassword(); return; }
   document.body.classList.remove('logged-out');
 
+  // WHOOP is switched off: its screen goes to Today, and the sidebar link stays hidden.
+  if (name === 'whoop' && state.summary && !state.summary.whoop?.enabled) { location.replace('#/today'); return; }
   const view = VIEWS[name] || today;
   const current = VIEWS[name] ? name : 'today';
   recordRoute(current, VIEWS[name] ? params : [], VIEWS[name] ? (location.hash || '#/today') : '#/today');
@@ -87,6 +89,8 @@ async function route() {
     const result = await view.render(container, params);
     if (seq !== renderSeq) { if (typeof result === 'function') result(); return; }
     if (typeof result === 'function') cleanup = result;
+    const wl = document.querySelector('[data-route="whoop"]');
+    if (wl) wl.hidden = !state.summary?.whoop?.enabled;
     root.focus({ preventScroll: true });
   } catch (e) {
     if (seq !== renderSeq) return;

@@ -17,6 +17,8 @@ export const state = {
 };
 
 export function markStale() { state.stale = true; }
+/** WHOOP is switched off on the server unless config turns it on; everything WHOOP hides while it's off. */
+export const whoopOn = () => !!state.summary?.whoop?.enabled;
 
 export async function loadSummary(force = false) {
   if (!force && !state.stale && state.summary) return state;
