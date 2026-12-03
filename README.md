@@ -1,6 +1,6 @@
 # Farrell Fitness
 
-A personal nutrition, training and health tracker that installs on your phone as an app and has a full dashboard on desktop. It estimates your real energy expenditure from what you eat and how your weight changes, and sets weekly calorie and macro targets from it, the way MacroFactor does. It also tracks lifting and cardio, body measurements and progress photos, medications, labs, habits and a journal, pulls in WHOOP recovery, sleep, strain and steps, and sends reminders.
+A personal nutrition, training and health tracker that installs on your phone as an app and has a full dashboard on desktop. It estimates your real energy expenditure from what you eat and how your weight changes, and sets weekly calorie and macro targets from it, the way MacroFactor does. It also tracks every kind of training (weights, bodyweight, bands, plyometrics, conditioning, boxing rounds, cardio), scores each day and workout with Output, body measurements and progress photos, medications, labs, habits and a journal, pulls in steps, active energy and heart rate from Apple Health, and sends reminders.
 
 **Runs on:** PHP 8.1+ (with the OpenSSL extension) and MySQL/MariaDB, on any cPanel shared host including Bluehost. No build step, no Composer and no Node on the server.
 
@@ -15,7 +15,7 @@ A personal nutrition, training and health tracker that installs on your phone as
 - **Training.** An overview with your next scheduled workout, this week planned against done, what's coming up, 12-week trends, a calendar and new records. Routines with planned sets and warm-up ramps, exercises by equipment and type (only lifts count toward volume), a set-by-set logger with last-time values, effort 1 to 10 per set and per session, timed sets for planks, hangs and carries (a hold timer that counts in, switches sides and keeps counting past your target, with added weight when you use it), and a rest timer that alarms (a tone with the app open, a notification on a locked phone). Cardio by where you did it (treadmill, track, road, stationary bike) with pace and heart rate zones, and records for every lift and activity.
 - **Stretching and schedule.** A stretch library, stretching routines that can be a warm-up or cool-down for a routine or a cardio activity, and a guided timer that switches sides. A weekly schedule for strength, cardio and stretching (every N weeks, every N days or once), with skips, moves and reminders.
 - **Body.** Eleven tape measurements, body fat from a tape estimate (US Navy method), a smart scale or entered by hand, lean and fat mass, and progress photos with a camera that shows a faint outline of your last photo, plus side-by-side and slider comparisons.
-- **Health.** Medications and supplements on any schedule (daily, twice or three times a day, weekly, every few days, as needed), with a dose checklist, supply countdown and refill warnings. VO2 max, WHOOP vitals, blood pressure, labs against their reference ranges, and blood sugar.
+- **Health.** Medications and supplements on any schedule (daily, twice or three times a day, weekly, every few days, as needed), with a dose checklist, supply countdown and refill warnings. VO2 max and resting heart rate from Apple Health, blood pressure, labs against their reference ranges, and blood sugar.
 - **Habits and journal.** A daily checklist that ticks some habits off on its own (steps, sleep, weigh-in, meds, food, journal, water, stretching) and a journal that saves a snapshot of each day.
 - **Insights and weekly report.** Patterns across sleep, food, training, recovery and mood, each rated by how much data supports it. A weekly report every Sunday.
 - **Reminders.** Push notifications for weighing in, each medication dose, finishing your food log, progress photos, the weekly report, check-ins and scheduled workouts. They skip themselves when the thing is already done.
@@ -23,6 +23,12 @@ A personal nutrition, training and health tracker that installs on your phone as
 - **Backups.** The database is backed up every night; 30 days and 6 monthly copies are kept.
 - **More than one person.** Admins add people from **More > Users**. Each person has their own private data and can change their own name, username and password in Settings; admins can reset passwords, pause or delete accounts but can't see anyone else's logs.
 - **App behavior.** Installable PWA, works offline (changes made offline sync later), light and dark themes, a back button on every screen (or swipe from the left edge), drag-and-drop reordering everywhere, stays signed in for 180 days.
+
+- **Apple Health.** One iPhone Shortcut sends steps, active energy, exercise minutes, resting heart rate, VO2 max, heart rate recovery and heart rate (by the minute) to the app. They feed the Activity card on Today, the step floor, What moved expenditure, the fatigue check, active minutes, cardio fitness and Output.
+- **Output.** A 0 to 21 score for how hard each day and workout was, from watch heart rate (Banister TRIMP on heart rate reserve), your sets (how heavy for you, how close to failure, how big the muscle) and everyday movement, scaled to your own last 90 days. Light 0–9, Moderate 10–13, Hard 14–17, All out 18–21.
+- **Training analytics.** Session load with monotony and weekly stress, sets per muscle and how often, push/pull and quad/hamstring balance, next steps (ready to move up, stalled), easy against hard cardio, pace at 140 bpm, heart rate drift, and a benchmark day every 12 weeks.
+- **Every kind of exercise.** Ten categories; each set records one or two of reps, time, distance, calories, height and rounds; load as weight, bodyweight, bodyweight plus added, assisted, a band or a machine level; 32 pieces of equipment; supersets, circuits, EMOM, AMRAP, intervals and Tabata, rounds and for-time blocks with a full-screen timer; records of every kind.
+- **WHOOP (switched off).** The WHOOP code is still here but nothing reads from it and its screens are hidden. Set `'enabled' => true` under `whoop` in `api/config.php` (with a developer app's ID and secret) to bring it back.
 
 ## Setting it up on Bluehost
 
@@ -57,22 +63,29 @@ Open `https://fit.yourdomain.com/install.php` and fill in:
 - the database name, user and password from step 1;
 - the app address and your time zone;
 - your **USDA API key** (free, emailed instantly at <https://fdc.nal.usda.gov/api-key-signup>). Without it, a shared demo key allows only about 30 searches an hour;
-- your **WHOOP client ID and secret** (next section); you can leave these blank and add them to `api/config.php` later;
 - your username and password.
 
 The installer creates the tables, your account and a starter exercise library with four routines, then locks itself. Delete `install.php` from the server afterwards; it will come back on the next deploy but stays locked.
 
-### 4. Create the WHOOP connection
+### 4. Apple Health (the iPhone Shortcut)
 
-1. Sign in at <https://developer.whoop.com> with your WHOOP account and create an app in the Developer Dashboard.
-2. Set the **Redirect URL** to `https://fit.yourdomain.com/api/?r=whoop/callback` (the installer and the Settings screen both show the exact value).
-3. Select the scopes `read:recovery`, `read:cycles`, `read:sleep`, `read:workout`, `read:profile` and `read:body_measurement`. The app also requests `offline` so it can refresh access without you signing in again.
-4. Copy the client ID and secret into the installer, or into `api/config.php` under `whoop`.
-5. In the app, open **Settings > WHOOP > Connect WHOOP**. The first sync pulls 90 days.
+The app can't read Apple Health directly (only native apps can), so an iPhone Shortcut reads it and sends it here. Steps are in **More > Reminders and sync > Apple Health > Set up the Shortcut**, which also makes your private sync key (shown once; the scale Shortcut uses the same key). The full build is in `claude/apple-health-shortcut.md` in the project. In short, for each of these the Shortcut uses **Find Health Samples** (Start Date in the last 7 days, sorted by Start Date, **Group By: Day** for the daily totals), then **Get Details of Health Samples** twice, for Value and Start Date:
 
-### 5. The scheduled task (reminders, WHOOP sync, backups)
+| Health type | Fields to send |
+|---|---|
+| Steps | `steps`, `steps_dates` |
+| Active Energy | `active_kcal`, `active_kcal_dates` |
+| Exercise Minutes | `exercise_min`, `exercise_min_dates` |
+| Resting Heart Rate | `rhr`, `rhr_dates` |
+| VO2 Max (no grouping, latest 5) | `vo2`, `vo2_dates` |
+| Cardio Recovery (no grouping, latest 10) | `hrr`, `hrr_dates` |
+| Heart Rate (last 2 days, no grouping) | `hr`, `hr_dates` |
 
-One cron job does everything on a schedule: it sends reminders that are due, syncs WHOOP about once an hour and makes the nightly backup after 3 am. In cPanel > **Cron Jobs**, add a job that runs **every 15 minutes** (Minute `*/15`, and `*` for hour, day, month and weekday) with the command the installer shows you:
+Then **Get Contents of URL**: `https://fit.yourdomain.com/api/?r=sync/health`, Method POST, Request Body JSON, with a Text field `key` (your sync key) and one Text field per variable above. Lists sent as text arrive one value per line, which the app expects. Optional `weight`, `unit`, `date` and `body_fat` send a weigh-in too. Run it from Shortcuts automations through the day and when you close the Fitness app. Each day keeps its newest numbers, so running it often is harmless.
+
+### 5. The scheduled task (reminders and backups)
+
+One cron job does everything on a schedule: it sends reminders that are due (including the evening step-floor nudge) and makes the nightly backup after 3 am. In cPanel > **Cron Jobs**, add a job that runs **every 15 minutes** (Minute `*/15`, and `*` for hour, day, month and weekday) with the command the installer shows you:
 
 ```
 curl -s "https://fit.yourdomain.com/api/?r=cron/tick&key=YOUR_CRON_SECRET" >/dev/null
@@ -98,7 +111,7 @@ Open the app **from the Home Screen icon** (on iPhone, notifications only work i
 
 ### 8. Add other people (optional)
 
-The account made by the installer is an admin. Open **More > Users**, enter a name and username, and tap **Create user**. The app shows a temporary password once; send it with the username. They choose their own password the first time they sign in. Each person turns on their own reminders and connects their own WHOOP account in Settings. If WHOOP refuses someone, check the app's user limits in the WHOOP developer dashboard.
+The account made by the installer is an admin. Open **More > Users**, enter a name and username, and tap **Create user**. The app shows a temporary password once; send it with the username. They choose their own password the first time they sign in. Each person turns on their own reminders and sets up their own Apple Health Shortcut with their own sync key.
 
 ### 9. Smart scale (optional)
 
@@ -136,6 +149,7 @@ node tests/tdee.test.mjs                   # expenditure engine simulations
 node tests/stats.test.mjs                  # insights, body fat and calendar helpers
 node tests/nutrition.test.mjs              # fill my macros, diet phases, nutrient targets, drink insights
 php tests/parsers_test.php                 # USDA / Open Food Facts / WHOOP parsing
+node tests/rounds.test.mjs                 # round and interval timer clock
 php tests/api_test.php                     # every API route over HTTP, including database upgrades
 php tests/webpush_test.php                 # push encryption, checked by Node's crypto
 ```
@@ -156,7 +170,7 @@ assets/js/nav.js                           back button, in-app history and edge 
 assets/js/restalarm.js                     rest timer tones and the locked-phone alarm
 assets/js/views/                           one file per screen
 api/index.php                              JSON API router (/api/?r=route)
-api/lib/                                   database, auth, users, foods, nutrients and drinks, WHOOP, health, photos, push, reminders, rest alarm, stretching, schedule, backups, scale sync
+api/lib/                                   database, auth, users, foods, nutrients and drinks, Apple Health (applehealth.php), daytime patterns, Output and analytics (output.php), records, WHOOP (off), health, photos, push, reminders, rest alarm, stretching, schedule, backups, scale sync
 install.php                                one-time setup
 cron/tick.php                              the scheduled task, for cPanel cron
 .github/workflows/deploy.yml               test, then FTPS deploy on push to main
