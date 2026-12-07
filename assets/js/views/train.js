@@ -1534,7 +1534,7 @@ function workoutSummary(m) {
             h('circle', { cx: 84, cy: 84, r: 70, fill: 'none', stroke: 'var(--output)', 'stroke-width': 18, 'stroke-linecap': 'round', 'stroke-dasharray': `${(440 * Math.min(1, m.output / 21)).toFixed(1)} 440`, transform: 'rotate(-90 84 84)' })),
           h('span', { class: 'out-num' }, h('b', { style: { fontSize: '20px' } }, fmt1(m.output)))),
         h('span', { class: 'main' }, h('span', { class: 'title', style: { fontWeight: 600 } }, `Output ${fmt1(m.output)}, ${m.band}`),
-          h('span', { class: 'small muted' }, { hr_sets: 'From heart rate and your sets', hr: 'From heart rate', sets: 'From your sets and effort', effort: 'From effort and minutes' }[m.source])),
+          h('span', { class: 'small muted' }, { hr_sets: 'From heart rate and your sets', hr: 'From heart rate', whoop_sets: 'From WHOOP heart rate zones and your sets', whoop: 'From WHOOP heart rate zones', sets: 'From your sets and effort', effort: 'From effort and minutes' }[m.source])),
         icon('right', 18)),
       h('div', { class: 'grid-3', style: { borderTop: '1px solid var(--rule)', paddingTop: '12px', rowGap: '12px' } },
         stat(`${m.minutes} min`, 'time'), stat(m.effort ?? '-', 'effort'), stat(fmt0(m.srpe), 'load'),

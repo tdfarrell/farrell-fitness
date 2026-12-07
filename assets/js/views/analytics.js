@@ -25,7 +25,7 @@ export function outputRing(o, size = 168, label = true) {
 const scale = (o) => h('div', { class: 'stack', style: { gap: '4px' } },
   h('div', { class: 'out-scale', 'aria-hidden': 'true' }, ['Light', 'Moderate', 'Hard', 'All out'].map(b => h('span', { class: BAND_OF(o) === b ? 'on' : '' }))),
   h('div', { class: 'out-scale-labels', 'aria-hidden': 'true' }, h('span', null, 'Light 0–9'), h('span', null, 'Mod'), h('span', null, 'Hard'), h('span', null, 'All out')));
-const SOURCE = { hr_sets: 'heart rate + sets', hr: 'heart rate', sets: 'sets + effort', effort: 'effort × minutes' };
+const SOURCE = { hr_sets: 'heart rate + sets', hr: 'heart rate', whoop_sets: 'WHOOP zones + sets', whoop: 'WHOOP heart rate zones', sets: 'sets + effort', effort: 'effort × minutes' };
 
 export async function render(root, sub) {
   root.replaceChildren(loading());

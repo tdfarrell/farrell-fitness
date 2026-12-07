@@ -1,8 +1,8 @@
-// Settings > Reminders and sync: push reminders, Apple Health and the smart scale (both through iPhone
+// Settings > Reminders and sync: push reminders, Apple Health (when it's on) and the smart scale (both through iPhone
 // Shortcuts with one private key), and database backups.
 import { h, icon, fmt0, fmt1, timeAgo, relDay, openSheet, toast, confirmSheet, relDayLc } from '../ui.js';
 import { get, post } from '../api.js';
-import { state, loadSummary, markStale, fmtW, wUnit } from '../store.js';
+import { state, loadSummary, markStale, fmtW, wUnit, appleOn } from '../store.js';
 import { pageHead, loading } from '../components.js';
 import { pushSupport, currentSubscription, enablePush, disablePush } from '../push.js';
 
@@ -13,7 +13,7 @@ const size = (b) => (b > 1048576 ? `${fmt1(b / 1048576)} MB` : `${fmt0(b / 1024)
 export async function render(root) {
   root.replaceChildren(loading());
   await loadSummary(true);
-  const [st, scale, bk, sub, ah] = await Promise.all([get('reminders/status'), get('sync/status'), get('backups'), currentSubscription(), get('health/sync/status')]);
+  const [st, scale, bk, sub, ah] = await Promise.all([get('reminders/status'), get('sync/status'), get('backups'), currentSubscription(), appleOn() ? get('health/sync/status') : {}]);
   const refresh = () => render(root);
   const r = st.reminders;
   const support = pushSupport();
@@ -111,12 +111,12 @@ export async function render(root) {
       : h('p', { class: 'note' }, scale.has_key ? 'Set up, waiting for the first weigh-in.' : 'Send weigh-ins from a smart scale (Eufy, Withings, Renpho or any scale that writes to Apple Health) here automatically.'),
     h('ol', { class: 'steps' },
       h('li', null, 'In your scale\'s app, turn on Apple Health sync (EufyLife: Me > Apple Health).'),
-      h('li', null, 'Build the Farrell Fitness Shortcut with the steps on the next screen, or add the weight fields to your Apple Health Shortcut. It reads your latest weight and body fat from Health.'),
+      h('li', null, appleOn() ? 'Build the Farrell Fitness Shortcut with the steps on the next screen, or add the weight fields to your Apple Health Shortcut. It reads your latest weight and body fat from Health.' : 'Build the Farrell Fitness Shortcut with the steps on the next screen. It reads your latest weight and body fat from Health.'),
       h('li', null, 'Add an automation in Shortcuts to run it each morning or when you close your scale app.')),
     h('div', { class: 'grid-2' },
       h('button', { class: 'btn primary', onclick: () => shortcutSheet(scale, refresh) }, scale.has_key ? 'Shortcut steps' : 'Set up the Shortcut'),
       h('span')),
-    h('p', { class: 'tiny muted' }, 'The scale uses the same sync key as Apple Health.'));
+    appleOn() ? h('p', { class: 'tiny muted' }, 'The scale uses the same sync key as Apple Health.') : null);
 
   // Backups.
   const ago = bk.last ? Math.round((Date.now() / 1000 - bk.last.created_at) / 3600) : null;
@@ -133,7 +133,7 @@ export async function render(root) {
 
   root.replaceChildren(
     pageHead('Settings', 'Reminders and sync'),
-    h('div', { class: 'stack', style: { maxWidth: '760px' } }, healthCard, reminders, scaleCard, backups));
+    h('div', { class: 'stack', style: { maxWidth: '760px' } }, appleOn() ? healthCard : null, reminders, scaleCard, backups));
 }
 
 function copyBtn(text, label) {

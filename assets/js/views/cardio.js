@@ -2,7 +2,7 @@
 // totals, records, charts).
 import { h, icon, fmt0, fmt1, todayISO, relDay, shortDate, toast, confirmSheet } from '../ui.js';
 import { get, post } from '../api.js';
-import { state, loadSummary, imperial, wUnit, toDisplayW, liftDisplay, whoopOn } from '../store.js';
+import { state, loadSummary, imperial, wUnit, toDisplayW, liftDisplay, whoopOn, appleOn } from '../store.js';
 import { pageHead, loading, foldCard } from '../components.js';
 import { chart, dateTicks } from '../charts.js';
 import { fmtHold } from '../hold.js';
@@ -140,7 +140,7 @@ export async function renderCardio(root) {
             h('span', { class: 'title' }, 'Add')) : null,
           foldCard({ key: 'cardio-history', title: 'Last 90 days', label: 'Recent cardio', summary: recentSummary },
             recent.length ? h('div', { class: 'list' }, recent.map(row))
-              : h('p', { class: 'note' }, 'Log a run, walk, ride, row, swim or class here. With the Apple Health Shortcut set up, heart rate fills in for the time you log.'))))));
+              : h('p', { class: 'note' }, appleOn() ? 'Log a run, walk, ride, row, swim or class here. With the Apple Health Shortcut set up, heart rate fills in for the time you log.' : whoopOn() ? 'Log a run, walk, ride, row, swim or class here. WHOOP workouts show up here on their own; link one to a session to add its heart rate and strain.' : 'Log a run, walk, ride, row, swim or class here.'))))));
 }
 
 /* ---------- cardio form ---------- */
@@ -534,7 +534,7 @@ function fitnessCards(day, manualVo2) {
     }
     if (weeks.length) [0, n - 1].forEach(i => svg.append(h('text', { x: 8 + i * bw + bw / 2, y: H - 4, 'text-anchor': i ? 'end' : 'start' }, new Date(weeks[i].week + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }))));
     out.push(h('section', { class: 'card grow-2', 'aria-label': 'Cardio fitness' },
-      h('span', { class: 'small muted' }, fit?.vo2?.length ? 'VO2 max estimate, Apple Watch' : 'VO2 max'),
+      h('span', { class: 'small muted' }, fit?.vo2?.length ? (appleOn() ? 'VO2 max estimate, Apple Watch' : 'VO2 max') : 'VO2 max'),
       h('div', { class: 'card-head', style: { alignItems: 'flex-end' } },
         h('span', { class: 'num', style: { fontSize: '40px' } }, last ? fmt0(last.value) : '-', h('span', { class: 'unit' }, ' ml/kg/min')),
         vo2.length > 1 ? h('span', { class: 'small', style: { fontWeight: 600 } }, `${last.value - first.value >= 0 ? '+' : '−'}${fmt1(Math.abs(last.value - first.value)).replace('.0', '')} in ${fmt0((new Date(last.date) - new Date(first.date)) / 604800000)} weeks`) : null),

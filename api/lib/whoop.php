@@ -227,7 +227,45 @@ function whoop_sync(int $uid, ?int $days = null): array {
  * nothing reads from it, its screens and settings are hidden, and its routes answer 404. The code and
  * any stored WHOOP data stay, so it can be turned back on.
  */
-function whoop_enabled(): bool { return !empty(config()['whoop']['enabled']); }
+/** Resting energy a day (Mifflin-St Jeor) from your latest weight, height, age and sex; null without a weigh-in. */
+function resting_kcal(int $uid): ?float {
+    $s = get_settings($uid);
+    $kg = q_val('SELECT weight_kg FROM weights WHERE user_id = ? ORDER BY date DESC LIMIT 1', [$uid]);
+    if (!$kg) return null;
+    $age = max(14, min(100, (int) date('Y') - (int) ($s['birth_year'] ?? 1985)));
+    return 10 * (float) $kg + 6.25 * (float) ($s['height_cm'] ?? 175) - 5 * $age + (($s['sex'] ?? 'male') === 'female' ? -161 : 5);
+}
+
+/**
+ * WHOOP's day in the shape Apple Health used: steps (WHOOP counts wake to wake), active energy (the
+ * cycle's energy less resting energy; today only the share of the day so far), exercise minutes (WHOOP
+ * workouts) and resting heart rate. WHOOP doesn't share VO2 max or heart rate recovery.
+ */
+function whoop_daily_vitals(int $uid, string $from, string $to): array {
+    $bmr = resting_kcal($uid);
+    $mins = [];
+    foreach (q_all('SELECT date, start_at, end_at FROM whoop_workouts WHERE user_id = ? AND date BETWEEN ? AND ?', [$uid, $from, $to]) as $w) {
+        $s = iso_seconds($w['start_at'], $w['end_at']);
+        if ($s) $mins[$w['date']] = ($mins[$w['date']] ?? 0) + $s / 60;
+    }
+    $today = today();
+    $out = [];
+    foreach (q_all('SELECT date, step_count, kcal, rhr FROM whoop_daily WHERE user_id = ? AND date BETWEEN ? AND ? ORDER BY date', [$uid, $from, $to]) as $r) {
+        $d = $r['date'];
+        $share = $d === $today ? max(0.05, min(1, (time() - strtotime("$d 00:00")) / 86400)) : 1;
+        $active = $r['kcal'] !== null && $bmr ? max(0, round((float) $r['kcal'] - $bmr * $share)) : null;
+        $out[$d] = ['date' => $d, 'steps' => $r['step_count'] === null ? null : (int) $r['step_count'], 'active_kcal' => $active,
+            'exercise_min' => isset($mins[$d]) ? round($mins[$d]) : 0.0, 'rhr' => $r['rhr'] === null ? null : (float) $r['rhr'],
+            'vo2max' => null, 'hrr' => null, 'source' => 'whoop'];
+    }
+    return $out;
+}
+
+/** WHOOP is on when the server config says so, or (configs from before the switch existed) when its keys are filled in. */
+function whoop_enabled(): bool {
+    $w = config()['whoop'] ?? [];
+    return array_key_exists('enabled', $w) ? !empty($w['enabled']) : !empty($w['client_id']);
+}
 
 function whoop_status(int $uid): array {
     if (!whoop_enabled()) return ['enabled' => false, 'configured' => false, 'connected' => false, 'last_sync_at' => null, 'redirect_uri' => null];

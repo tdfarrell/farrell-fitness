@@ -21,14 +21,17 @@ return [
     // USDA FoodData Central key (free): https://fdc.nal.usda.gov/api-key-signup
     'usda_api_key' => 'DEMO_KEY',
 
-    // WHOOP is switched off: nothing reads from it and its screens are hidden. To bring it back, set
-    // enabled to true and fill in a developer app from https://developer.whoop.com
-    // (Redirect URL = base_url + /api/?r=whoop/callback).
+    // WHOOP: recovery, sleep, strain, steps and workouts. Fill in a developer app from
+    // https://developer.whoop.com (Redirect URL = base_url + /api/?r=whoop/callback).
     'whoop' => [
-        'enabled'       => false,
+        'enabled'       => true,
         'client_id'     => '',
         'client_secret' => '',
     ],
+
+    // Apple Health through an iPhone Shortcut is switched off: nothing reads from it and its screens are
+    // hidden. Set enabled to true to bring it back.
+    'apple_health' => ['enabled' => false],
 
     // Random string used by the cron URL, e.g. output of: openssl rand -hex 24
     'cron_secret' => 'CHANGE_ME_TO_A_LONG_RANDOM_STRING',

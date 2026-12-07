@@ -53,7 +53,8 @@ for ($i = 0; $i <= $days; $i++) {
     db_insert('whoop_daily', ['user_id' => $uid, 'date' => $date, 'cycle_id' => (string) (1000 + $i), 'strain' => round(10.5 + $g() * 2.5, 1), 'kcal' => round($trueE + 200 + $g() * 160),
         'avg_hr' => 64, 'max_hr' => 160, 'recovery' => $rec, 'hrv' => round(58 + ($rec - 60) * 0.4 + $g() * 4, 1), 'rhr' => (int) round(53 - ($rec - 60) * 0.06 + $g()),
         'spo2' => 96.2, 'skin_temp' => 33.6, 'sleep_perf' => (int) round(86 + $g() * 6), 'sleep_eff' => 91.0, 'sleep_consistency' => 78,
-        'sleep_hours' => round($light + $deep + $rem, 2), 'sleep_need_hours' => 8.0, 'sleep_light' => round($light, 2), 'sleep_deep' => round($deep, 2), 'sleep_rem' => round($rem, 2), 'resp_rate' => 15.4]);
+        'sleep_hours' => round($light + $deep + $rem, 2), 'sleep_need_hours' => 8.0, 'sleep_light' => round($light, 2), 'sleep_deep' => round($deep, 2), 'sleep_rem' => round($rem, 2), 'resp_rate' => 15.4,
+        'step_count' => (int) round(9200 + $g() * 2200)]);
     // Apple Health: steps slip after week 5 (a fat-loss phase), resting HR creeps up over the last 10 days.
     $dowN = (int) date('N', strtotime(date("Y-m-d", $start) . " 12:00 +$i days"));
     $steps = (int) round(($i < 35 ? 9600 : 7500) + ($dowN >= 6 ? -2600 : 0) + $g() * 1100);
@@ -71,7 +72,7 @@ for ($i = 0; $i <= $days; $i++) {
         $t0 = strtotime("$date 09:00");
         for ($m = 0; $m < $dur / 60; $m++) q('INSERT INTO hr_minutes (user_id, ts, bpm) VALUES (?, ?, ?)', [$uid, $t0 + $m * 60, (int) round(min(150, 110 + $m * 1.6) + $m * 0.12 + $g() * 2)]);
     }
-    if ($i % 7 === 5) db_insert('whoop_workouts', ['user_id' => $uid, 'whoop_id' => "w$i", 'date' => $date, 'sport' => 'Cycling', 'start_at' => "{$date}T17:00:00.000Z", 'end_at' => "{$date}T17:45:00.000Z", 'strain' => 10.2, 'kcal' => 480, 'avg_hr' => 128, 'max_hr' => 151]);
+    if ($i % 7 === 5) db_insert('whoop_workouts', ['user_id' => $uid, 'whoop_id' => "w$i", 'date' => $date, 'sport' => 'Cycling', 'start_at' => "{$date}T17:00:00.000Z", 'end_at' => "{$date}T17:45:00.000Z", 'strain' => 10.2, 'kcal' => 480, 'avg_hr' => 128, 'max_hr' => 151, 'zones' => json_encode([120, 600, 1200, 600, 180, 0])]);
 }
 
 // Training: upper/lower four days a week with slow progression.

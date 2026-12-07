@@ -1,5 +1,5 @@
 <?php
-// Patterns from what you log during the day plus Apple Health: fueling around lifting, the day after
+// Patterns from what you log during the day plus WHOOP (or Apple Health when it's on): fueling around lifting, the day after
 // drinking, resting heart rate against your normal, stalled lifts, strength for your bodyweight,
 // active minutes, and cardio fitness markers. One route returns all of it for the screens that use it.
 
@@ -8,8 +8,7 @@ function hr_profile(int $uid, ?array $s = null): array {
     $s ??= get_settings($uid);
     $age = max(14, min(100, (int) date('Y') - (int) ($s['birth_year'] ?? 1985)));
     $max = $s['max_hr'] ?? null;
-    $rest = q_all('SELECT rhr FROM health_daily WHERE user_id = ? AND rhr IS NOT NULL AND date >= ? ORDER BY date', [$uid, date('Y-m-d', strtotime('-30 days'))]);
-    $vals = array_map(fn($r) => (float) $r['rhr'], $rest);
+    $vals = array_values(array_filter(array_map(fn($r) => $r['rhr'], health_daily_between($uid, date('Y-m-d', strtotime('-30 days')), today())), fn($v) => $v !== null));
     return [
         'age' => $age, 'sex' => $s['sex'] ?? 'male',
         'max_hr' => $max ? (int) $max : (int) round(208 - 0.7 * $age), 'max_hr_source' => $max ? 'yours' : 'age',
@@ -210,6 +209,8 @@ function route_insights_daytime(int $uid, string $m) {
 
     // Active minutes this week (Monday on): Apple exercise minutes, vigorous from heart rate at 60%+ of your reserve.
     $ws = week_start($today);
+    $whoopDay = [];
+    foreach (whoop_workouts_for_load($uid, $ws, $today) as $w) $whoopDay[$w['date']][] = $w;
     $week = [];
     for ($i = 0; $i < 7; $i++) {
         $d = date('Y-m-d', strtotime("$ws 12:00 +$i days"));
@@ -217,6 +218,8 @@ function route_insights_daytime(int $uid, string $m) {
         $vig = 0;
         if ($d <= $today) {
             foreach (hr_between($uid, strtotime("$d 00:00"), strtotime("$d 23:59:59")) as $bpm) if (hrr_frac($bpm, $prof) >= 0.6) $vig++;
+            // WHOOP: minutes from each workout's heart rate zones.
+            if (!apple_health_enabled()) foreach ($whoopDay[$d] ?? [] as $w) foreach (zone_minutes($w['zones'] ?? [], $prof) as $bpm) if (hrr_frac($bpm, $prof) >= 0.6) $vig++;
         }
         $vig = $mins !== null ? min($vig, (int) round($mins)) : $vig;
         $week[] = ['date' => $d, 'minutes' => $mins === null ? null : (int) round($mins), 'vigorous' => $vig];

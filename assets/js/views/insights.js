@@ -3,7 +3,7 @@
 // recovery patterns only appear when WHOOP is turned on.
 import { h, icon, fmt0, fmt1, todayISO } from '../ui.js';
 import { get } from '../api.js';
-import { state, loadSummary, toDisplayW, wUnit } from '../store.js';
+import { state, loadSummary, toDisplayW, wUnit, appleOn, whoopOn, activitySource } from '../store.js';
 import { pageHead, loading } from '../components.js';
 import { scatter } from '../charts.js';
 import { addDays } from '../tdee.js';
@@ -221,7 +221,7 @@ const AREA = { nutrition: 'Nutrition and activity', training: 'Fitness', consist
 const TAG = { strong: 'Strong', moderate: 'Moderate', weak: 'Early', watch: 'Watch' };
 
 /**
- * Everything Insights shows: the day-by-day patterns above plus the ones built on Apple Health,
+ * Everything Insights shows: the day-by-day patterns above plus the ones built on WHOOP or Apple Health,
  * the fueling and training bundle, and the expenditure model. Sorted strongest first, with
  * heads-up items (Watch) on top. Exported for Today and tests.
  */
@@ -336,7 +336,7 @@ export function computeInsights({ summaryDays, extra, daytime, model, settings, 
       const d = b.value - a.value;
       add({ id: 'vo2', area: 'training', href: '#/train/progress', effect: 0.3, strength: Math.abs(d) < 0.5 ? 'none' : byN(fit.vo2.length, 12, 4),
         title: `VO2 max estimate ${Math.abs(d) < 0.5 ? 'held at' : d > 0 ? 'rose from ' + fmt0(a.value) + ' to' : 'fell from ' + fmt0(a.value) + ' to'} ${fmt0(b.value)}${c0 && c1 && Math.abs(c1 - c0) >= 15 ? ` as cardio went from ${fmt0(c0)} to ${fmt0(c1)} min a week` : ''}.`,
-        detail: `${fmt0(weeks)} weeks. Apple Watch estimates it from outdoor walks and runs.` });
+        detail: `${fmt0(weeks)} weeks.${appleOn() ? ' Apple Watch estimates it from outdoor walks and runs.' : ''}` });
     }
   }
   if (fit?.hrr?.length >= 8) {
@@ -351,7 +351,7 @@ export function computeInsights({ summaryDays, extra, daytime, model, settings, 
     const hit = aw.filter(w => w.minutes >= 150).length;
     add({ id: 'active150', area: 'training', href: '#/train', effect: 0.2, strength: byN(aw.length, 8, 4),
       title: `You reached 150 active minutes in ${hit} of the last ${aw.length} weeks.`,
-      detail: `Average ${fmt0(mean(aw.map(w => w.minutes)))} a week, from Apple Watch exercise minutes.` });
+      detail: `Average ${fmt0(mean(aw.map(w => w.minutes)))} a week, from ${appleOn() ? 'Apple Watch exercise minutes' : 'your WHOOP workouts'}.` });
   }
 
   // Consistency: protein weeks and training weeks.
@@ -469,7 +469,7 @@ export async function render(root, params = []) {
   const days = state.summary.days.filter(d => d.date >= from);
 
   const waiting = [
-    !days.some(d => d.ah?.steps != null) ? 'Set up the Apple Health Shortcut (More > Reminders and sync) for steps, active minutes and heart rate.' : null,
+    !days.some(d => d.ah?.steps != null) ? (appleOn() ? 'Set up the Apple Health Shortcut (More > Reminders and sync) for steps, active minutes and heart rate.' : whoopOn() ? 'Connect WHOOP in Settings for steps, active minutes and heart rate.' : null) : null,
     days.filter(d => d.entries > 0).length < 21 ? 'A few weeks of food logs unlock the fueling and weekend patterns.' : null,
     !Object.values(extra.days).some(x => x.drinks) ? 'Log drinks on Today to see how alcohol lines up with resting heart rate and training.' : null,
   ].filter(Boolean);

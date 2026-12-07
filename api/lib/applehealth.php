@@ -15,6 +15,9 @@ const HEALTH_METRICS = [
 ];
 const HR_KEEP_DAYS = 400;
 
+/** Apple Health (the iPhone Shortcut) is switched off unless the server config turns it on. Its data stays, unused. */
+function apple_health_enabled(): bool { return !empty(config()['apple_health']['enabled']); }
+
 /** Checks the sync key (Bearer header or "key" in the body) and returns its row. Rate-limited per IP. */
 function sync_key_row(): array {
     if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') fail(405, 'Use POST');
@@ -167,15 +170,20 @@ function health_daily_out(array $r): array {
         'rhr' => $f('rhr'), 'vo2max' => $f('vo2max'), 'hrr' => $f('hrr')];
 }
 
-/** Daily Apple Health numbers by date, for the summary and Insights. */
+/**
+ * Daily activity numbers by date (steps, active energy, exercise minutes, resting heart rate, VO2 max,
+ * recovery) for the summary, Output and Insights: from Apple Health when it's on, otherwise from WHOOP.
+ */
 function health_daily_between(int $uid, string $from, string $to): array {
+    if (!apple_health_enabled()) return whoop_enabled() ? whoop_daily_vitals($uid, $from, $to) : [];
     $out = [];
-    foreach (q_all('SELECT * FROM health_daily WHERE user_id = ? AND date BETWEEN ? AND ? ORDER BY date', [$uid, $from, $to]) as $r) $out[$r['date']] = health_daily_out($r);
+    foreach (q_all('SELECT * FROM health_daily WHERE user_id = ? AND date BETWEEN ? AND ? ORDER BY date', [$uid, $from, $to]) as $r) $out[$r['date']] = health_daily_out($r) + ['source' => 'health'];
     return $out;
 }
 
-/** Heart rate minutes between two Unix times: [ts => bpm]. */
+/** Heart rate minutes between two Unix times: [ts => bpm]. Apple Health only; WHOOP shares zones per workout, not minutes. */
 function hr_between(int $uid, int $from, int $to): array {
+    if (!apple_health_enabled()) return [];
     $out = [];
     foreach (q_all('SELECT ts, bpm FROM hr_minutes WHERE user_id = ? AND ts BETWEEN ? AND ? ORDER BY ts', [$uid, $from, $to]) as $r) $out[(int) $r['ts']] = (int) $r['bpm'];
     return $out;

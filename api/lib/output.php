@@ -8,6 +8,9 @@
 //          minutes × HRr × 0.64 e^(1.92 HRr)  (0.86 and 1.67 for women).
 //   Muscle: each working set adds 4 × intensity × closeness to failure × muscle-mass factor;
 //          plyometrics add foot contacts.
+//          With WHOOP instead of Apple Health there are no minute readings: the WHOOP workout at the same
+//          time gives minutes in each heart rate zone, and each zone counts at its middle.
+//          WHOOP workouts not logged in the app count on their own.
 //   Without heart rate (or when a medication blunts it): session effort × minutes × 0.15.
 // Day load = the day's workouts + everyday movement (active energy outside workouts × 0.035).
 // Output = 21 × (1 − e^(−load / K)), with K set so your own hard days (the 90th percentile of the
@@ -44,6 +47,44 @@ function heart_load(array $mins, array $p): array {
     return ['load' => $load, 'zones' => $zones, 'minutes' => count($mins), 'avg' => $mins ? (int) round(array_sum($mins) / count($mins)) : null, 'max' => $mins ? max($mins) : null];
 }
 
+/**
+ * Minute readings standing in for a WHOOP workout's zone times [zone 0..5 seconds]: each zone at the
+ * middle of its band of heart rate reserve (zone 0 is under 50%).
+ */
+function zone_minutes(array $zonesSec, array $p): array {
+    $mid = [0.35, 0.55, 0.65, 0.75, 0.85, 0.95];
+    $out = [];
+    foreach ($zonesSec as $i => $sec) {
+        $n = (int) round(((float) $sec) / 60);
+        if ($n > 0 && isset($mid[$i])) $out = array_merge($out, array_fill(0, $n, (int) round($p['rest_hr'] + $mid[$i] * ($p['max_hr'] - $p['rest_hr']))));
+    }
+    return $out;
+}
+
+/** WHOOP workouts in a range with Unix start and end and zone seconds, for matching to logged sessions. */
+function whoop_workouts_for_load(int $uid, string $from, string $to): array {
+    if (!whoop_enabled()) return [];
+    $out = [];
+    foreach (q_all('SELECT whoop_id, date, sport, start_at, end_at, zones, avg_hr FROM whoop_workouts WHERE user_id = ? AND date BETWEEN ? AND ?', [$uid, $from, $to]) as $w) {
+        $a = strtotime((string) $w['start_at']); $b = strtotime((string) $w['end_at']);
+        if (!$a || !$b || $b <= $a) continue;
+        $out[$w['whoop_id']] = ['id' => $w['whoop_id'], 'date' => $w['date'], 'sport' => $w['sport'], 'start' => $a, 'end' => $b,
+            'zones' => $w['zones'] ? (json_decode($w['zones'], true) ?: null) : null, 'avg_hr' => $w['avg_hr'] === null ? null : (int) $w['avg_hr']];
+    }
+    return $out;
+}
+
+/** The WHOOP workout covering most of a window (at least half of the shorter of the two), or null. */
+function whoop_match(array $whoop, int $from, int $to, array $used = []): ?array {
+    $best = null; $bestOv = 0;
+    foreach ($whoop as $id => $w) {
+        if (isset($used[$id])) continue;
+        $ov = min($to, $w['end']) - max($from, $w['start']);
+        if ($ov > $bestOv && $ov >= 0.5 * min($to - $from, $w['end'] - $w['start'])) { $best = $w; $bestOv = $ov; }
+    }
+    return $best;
+}
+
 /** Muscle-mass factor: big lower-body and back muscles cost more than arms and calves. */
 function mass_factor(?string $muscle): float {
     return in_array($muscle, ['Quads', 'Glutes', 'Hamstrings', 'Back', 'Full body'], true) ? 1.3 : (in_array($muscle, ['Chest', 'Shoulders', 'Traps', 'Adductors', 'Core'], true) ? 1.0 : 0.6);
@@ -77,7 +118,7 @@ function workouts_with_sets(int $uid, string $from, string $to): array {
 }
 
 /** Load and Output parts for one workout. */
-function workout_load(int $uid, array $w, array $p, array $bestE1, array $bands): array {
+function workout_load(int $uid, array $w, array $p, array $bestE1, array $bands, ?array $whoop = null): array {
     $muscle = 0; $contacts = 0; $working = 0;
     $rpes = array_values(array_filter(array_map(fn($s) => $s['warmup'] ? null : ($s['rpe'] === null ? null : (int) $s['rpe']), $w['sets'])));
     $sessionEffort = $w['effort'] ?? ($rpes ? array_sum($rpes) / count($rpes) : 6);
@@ -97,14 +138,21 @@ function workout_load(int $uid, array $w, array $p, array $bestE1, array $bands)
     }
     $mins = $p['hr_meds'] ? [] : hr_series($uid, $w['start'], $w['end']);
     $hasHr = count($mins) >= max(5, $w['duration_min'] * 0.5);
+    $fromWhoop = false;
+    if (!$hasHr && !$p['hr_meds'] && $whoop && $whoop['zones']) {
+        $mins = zone_minutes($whoop['zones'], $p);
+        $hasHr = count($mins) >= 5; $fromWhoop = $hasHr;
+    }
     $heart = $hasHr ? heart_load($mins, $p) : null;
+    if ($fromWhoop && $whoop['avg_hr']) $heart['avg'] = $whoop['avg_hr'];
     $srpe = $sessionEffort * $w['duration_min'];
     $heartLoad = $hasHr ? $heart['load'] : $srpe * 0.15 * ($working ? 0.5 : 1);
+    $src = $hasHr ? ($fromWhoop ? 'whoop' : 'hr') . ($working ? '_sets' : '') : ($working ? 'sets' : 'effort');
     return ['load' => $heartLoad + $muscle, 'heart' => $heartLoad, 'muscle' => $muscle, 'contacts' => $contacts, 'srpe' => round($srpe),
-        'source' => $hasHr ? ($working ? 'hr_sets' : 'hr') : ($working ? 'sets' : 'effort'), 'hr' => $heart, 'effort' => round($sessionEffort, 1)];
+        'source' => $src, 'hr' => $heart, 'effort' => round($sessionEffort, 1)];
 }
 
-function cardio_load(int $uid, array $c, array $p): array {
+function cardio_load(int $uid, array $c, array $p, ?array $whoop = null): array {
     $dur = (int) ($c['duration_s'] ?? 0);
     $eff = $c['effort'] ?? 5;
     $srpe = $eff * $dur / 60;
@@ -114,14 +162,31 @@ function cardio_load(int $uid, array $c, array $p): array {
         $mins = hr_series($uid, $t0, $t0 + $dur);
     }
     $hasHr = count($mins) >= max(3, $dur / 60 * 0.5);
+    $src = 'hr';
+    if (!$hasHr && !$p['hr_meds'] && $whoop && $whoop['zones']) {
+        $mins = zone_minutes($whoop['zones'], $p);
+        $hasHr = count($mins) >= 3; $src = 'whoop';
+    }
     $heart = $hasHr ? heart_load($mins, $p) : null;
+    if ($hasHr && $src === 'whoop' && $whoop['avg_hr']) $heart['avg'] = $whoop['avg_hr'];
     if (!$hasHr && !$p['hr_meds'] && ($c['avg_hr'] ?? null)) {
         // Typed-in average heart rate: treat every minute as that average.
         $heart = heart_load(array_fill(0, max(1, (int) round($dur / 60)), (int) $c['avg_hr']), $p);
         $hasHr = true;
     }
     return ['load' => $hasHr ? $heart['load'] : $srpe * 0.15, 'heart' => $hasHr ? $heart['load'] : $srpe * 0.15, 'muscle' => 0, 'srpe' => round($srpe),
-        'source' => $hasHr ? 'hr' : 'effort', 'hr' => $heart, 'effort' => $eff];
+        'source' => $hasHr ? $src : 'effort', 'hr' => $heart, 'effort' => $eff];
+}
+
+/** A WHOOP workout that wasn't logged in the app, loaded from its zones. Effort follows its average intensity. */
+function whoop_only_load(array $w, array $p): ?array {
+    if ($p['hr_meds'] || !$w['zones']) return null;
+    $mins = zone_minutes($w['zones'], $p);
+    if (count($mins) < 3) return null;
+    $heart = heart_load($mins, $p);
+    if ($w['avg_hr']) $heart['avg'] = $w['avg_hr'];
+    $eff = max(1, min(10, (int) round(1.5 + 10 * hrr_frac(array_sum($mins) / count($mins), $p))));
+    return ['load' => $heart['load'], 'heart' => $heart['load'], 'muscle' => 0, 'srpe' => $eff * count($mins), 'source' => 'whoop', 'hr' => $heart, 'effort' => $eff];
 }
 
 /** Best e1RM per exercise over the last 180 days before a date, for set intensity. */
@@ -147,15 +212,23 @@ function output_days(int $uid, string $from, string $to): array {
     $best = best_e1rm_map($uid, $to);
     $ah = health_daily_between($uid, $start, $to);
     $days = [];
+    $whoop = whoop_workouts_for_load($uid, $start, $to);
+    $usedWhoop = [];
     $touch = function ($d) use (&$days) { $days[$d] ??= ['load' => 0, 'heart' => 0, 'muscle' => 0, 'everyday' => 0, 'activities' => [], 'workout_kcal' => 0]; };
     foreach (workouts_with_sets($uid, $start, $to) as $w) {
-        $l = workout_load($uid, $w, $p, $best, $s['bands']);
+        $m = whoop_match($whoop, $w['start'], $w['end'], $usedWhoop);
+        if ($m) $usedWhoop[$m['id']] = true;
+        $l = workout_load($uid, $w, $p, $best, $s['bands'], $m);
         $touch($w['date']);
         $days[$w['date']]['activities'][] = ['type' => 'workout', 'id' => $w['id'], 'name' => $w['name'], 'minutes' => $w['duration_min']] + $l;
         $days[$w['date']]['workout_kcal'] += $w['duration_min'] * 6;
     }
     foreach (q_all('SELECT * FROM cardio WHERE user_id = ? AND date BETWEEN ? AND ?', [$uid, $start, $to]) as $c) {
-        $l = cardio_load($uid, $c, $p);
+        $m = null;
+        if (!empty($c['whoop_id']) && isset($whoop[$c['whoop_id']]) && !isset($usedWhoop[$c['whoop_id']])) $m = $whoop[$c['whoop_id']];
+        elseif ($c['start_time'] && $c['duration_s']) { $t0 = strtotime($c['date'] . ' ' . $c['start_time']); $m = whoop_match($whoop, $t0, $t0 + (int) $c['duration_s'], $usedWhoop); }
+        if ($m) $usedWhoop[$m['id']] = true;
+        $l = cardio_load($uid, $c, $p, $m);
         $touch($c['date']);
         $days[$c['date']]['activities'][] = ['type' => 'cardio', 'id' => (int) $c['id'], 'name' => $c['activity'], 'activity' => $c['activity'], 'minutes' => (int) round(($c['duration_s'] ?? 0) / 60)] + $l;
         $days[$c['date']]['workout_kcal'] += ($c['duration_s'] ?? 0) / 60 * 8;
@@ -164,6 +237,13 @@ function output_days(int $uid, string $from, string $to): array {
         $touch($st['date']);
         $m = (int) round($st['duration_s'] / 60);
         $days[$st['date']]['activities'][] = ['type' => 'stretch', 'name' => $st['name'], 'minutes' => $m, 'load' => $m * 0.1, 'heart' => $m * 0.1, 'muscle' => 0, 'srpe' => $m * 2, 'source' => 'effort', 'hr' => null, 'effort' => 2];
+    }
+    foreach ($whoop as $id => $w) {
+        if (isset($usedWhoop[$id]) || !($l = whoop_only_load($w, $p))) continue;
+        $touch($w['date']);
+        $m = (int) round(($w['end'] - $w['start']) / 60);
+        $days[$w['date']]['activities'][] = ['type' => 'whoop', 'name' => (whoop_is_strength($w['sport']) ? 'Strength training' : whoop_activity($w['sport'])) . ' (WHOOP)', 'minutes' => $m] + $l;
+        $days[$w['date']]['workout_kcal'] += $m * 7;
     }
     foreach ($ah as $d => $r) { if ($r['active_kcal'] !== null) $touch($d); }
     foreach ($days as $d => &$x) {

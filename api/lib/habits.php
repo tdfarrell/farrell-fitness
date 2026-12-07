@@ -42,11 +42,11 @@ function habit_status(int $uid, array $habits, string $from, string $to): array 
     foreach (q_all('SELECT habit_id, date, done, value FROM habit_logs WHERE user_id = ? AND date BETWEEN ? AND ?', [$uid, $from, $to]) as $l) {
         $logs[$l['date']][(int) $l['habit_id']] = ['done' => (bool) $l['done'], 'value' => $l['value'] === null ? null : (float) $l['value']];
     }
-    // Steps come from Apple Health; WHOOP (when it's turned on) fills days Health hasn't sent.
+    // Steps come from whichever source is on (WHOOP, or Apple Health when it's switched on); sleep from WHOOP.
     $whoop = [];
     if (whoop_enabled()) foreach (q_all('SELECT date, step_count, sleep_hours FROM whoop_daily WHERE user_id = ? AND date BETWEEN ? AND ?', [$uid, $from, $to]) as $w) $whoop[$w['date']] = $w;
     $ahSteps = [];
-    foreach (q_all('SELECT date, steps FROM health_daily WHERE user_id = ? AND date BETWEEN ? AND ? AND steps IS NOT NULL', [$uid, $from, $to]) as $r) $ahSteps[$r['date']] = (float) $r['steps'];
+    if (apple_health_enabled()) foreach (q_all('SELECT date, steps FROM health_daily WHERE user_id = ? AND date BETWEEN ? AND ? AND steps IS NOT NULL', [$uid, $from, $to]) as $r) $ahSteps[$r['date']] = (float) $r['steps'];
     $weighed = array_flip(array_column(q_all('SELECT date FROM weights WHERE user_id = ? AND date BETWEEN ? AND ?', [$uid, $from, $to]), 'date'));
     $food = array_flip(array_column(q_all('SELECT DISTINCT date FROM diary_entries WHERE user_id = ? AND date BETWEEN ? AND ?', [$uid, $from, $to]), 'date'));
     $journal = array_flip(array_column(q_all('SELECT date FROM journal WHERE user_id = ? AND date BETWEEN ? AND ?', [$uid, $from, $to]), 'date'));
@@ -190,7 +190,7 @@ function journal_out(?array $r): ?array {
 /** A snapshot of the day saved with each entry, so patterns are visible later. */
 function journal_context(int $uid, string $date): array {
     $w = whoop_enabled() ? (q_one('SELECT recovery, sleep_hours, strain, step_count FROM whoop_daily WHERE user_id = ? AND date = ?', [$uid, $date]) ?: []) : [];
-    $ah = q_one('SELECT steps, rhr FROM health_daily WHERE user_id = ? AND date = ?', [$uid, $date]) ?: [];
+    $ah = health_daily_between($uid, $date, $date)[$date] ?? [];
     $kcal = q_val('SELECT SUM(kcal) FROM diary_entries WHERE user_id = ? AND date = ?', [$uid, $date]);
     $lifts = array_column(q_all('SELECT name FROM workouts WHERE user_id = ? AND date = ?', [$uid, $date]), 'name');
     $cardio = array_map(fn($s) => $s['activity'] . ($s['distance_m'] ? ' ' . round($s['distance_m'] / 1609.344, 1) . ' mi' : ''), cardio_sessions($uid, $date, $date));

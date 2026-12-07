@@ -1,8 +1,8 @@
-// Health: vitals and fitness markers (Apple Health; sleep only when WHOOP is on), medications and
+// Health: vitals and fitness markers (WHOOP, or Apple Health when it's on), medications and
 // supplements, labs and blood sugar.
 import { h, icon, fmt0, fmt1, todayISO, relDay, shortDate, hoursMin, openSheet, toast, confirmSheet, relDayLc } from '../ui.js';
 import { get, post } from '../api.js';
-import { state, loadSummary, fmtW, wUnit, toDisplayW, imperial, whoopOn } from '../store.js';
+import { state, loadSummary, fmtW, wUnit, toDisplayW, imperial, whoopOn, appleOn } from '../store.js';
 import { pageHead, loading } from '../components.js';
 import { chart, dateTicks } from '../charts.js';
 import { gripHandle, makeSortable } from '../sortable.js';
@@ -31,7 +31,7 @@ export async function render(root, params) {
   const data = await get('health', { date: todayISO() });
   const { summary, model } = state;
   const days = summary.days;
-  // Apple Health first; WHOOP (when it's turned on) for what Health doesn't send.
+  // The day's numbers (from WHOOP, or Apple Health when it's on) first; WHOOP's own fields for the rest.
   const AH = { rhr: 'rhr', step_count: 'steps' };
   const W = (k, from, to) => days.slice(from, to).map(d => (AH[k] && d.ah?.[AH[k]] != null ? d.ah[AH[k]] : whoopOn() ? d.whoop?.[k] ?? null : null));
   const ahVo2 = days.filter(d => d.ah?.vo2max != null).map(d => ({ date: d.date, value: d.ah.vo2max, kind: 'vo2max' }));
@@ -64,7 +64,7 @@ export async function render(root, params) {
         h('span', { class: 'num', style: { fontSize: '40px' } }, lastVo2 ? fmt0(lastVo2.value) : '-', h('span', { class: 'unit' }, ' ml/kg/min')),
         h('span', { class: 'small', style: { color: 'var(--on-deep-muted)' } }, lastVo2
           ? `${vo2Change ? `${vo2Change > 0 ? 'Up' : 'Down'} ${fmt0(Math.abs(vo2Change))} since the last entry. ` : ''}Entered ${shortDate(lastVo2.date)}.`
-          : 'Apple Watch estimates it from outdoor walks and runs; the Apple Health Shortcut brings it in. You can also enter one from a lab test.')),
+          : appleOn() ? 'Apple Watch estimates it from outdoor walks and runs; the Apple Health Shortcut brings it in. You can also enter one from a lab test.' : 'Enter one from a lab test, or the Cardio Fitness reading in Apple Health on your iPhone.')),
       h('button', { class: 'btn sm light', onclick: () => openMeasurementSheet('vo2max', refresh) }, lastVo2 ? 'Update' : 'Add')),
     vo2.length > 1 ? chart({ n: vo2.length, w: 640, h: 120, lines: [{ values: vo2.map(m => m.value), color: 'var(--kcal)', endDot: true }], dots: [{ values: vo2.map(m => m.value), color: 'var(--kcal)' }],
       xLabels: dateTicks(vo2.map(m => m.date), Math.min(3, vo2.length)), yFormat: fmt0, label: `VO2 max from ${vo2[0].value} to ${lastVo2.value}` }) : null,
@@ -83,7 +83,7 @@ export async function render(root, params) {
       h('button', { class: 'stat stat-btn', onclick: () => openMeasurementSheet('bp', refresh), 'aria-label': bp ? `Blood pressure ${bp.value} over ${bp.value2}, add a reading` : 'Add a blood pressure reading' },
         h('span', { class: 'num', style: { fontSize: '26px' } }, bp ? `${fmt0(bp.value)}/${fmt0(bp.value2)}` : '-'), h('span', { class: 'label' }, 'Blood pressure'),
         h('span', { class: 'tiny muted', style: { fontWeight: 600 } }, bp ? relDay(bp.date) : 'Add a reading'))),
-    days.some(d => d.ah) ? null : h('p', { class: 'note small' }, 'Set up the Apple Health Shortcut in More > Reminders and sync to fill in resting heart rate, steps and VO2 max.'));
+    days.some(d => d.ah) || !appleOn() ? null : h('p', { class: 'note small' }, 'Set up the Apple Health Shortcut in More > Reminders and sync to fill in resting heart rate, steps and VO2 max.'));
 
   const sl = days.slice(-7);
   const slHrs = sl.map(d => d.whoop?.sleep_hours ?? null);
@@ -396,7 +396,7 @@ function openMeasurementSheet(kind, onDone) {
     const k = kindSel.value;
     v2field.hidden = k !== 'bp';
     vLabel.textContent = { vo2max: 'VO2 max (ml/kg/min)', bp: 'Systolic (top)', body_fat: 'Body fat (%)', waist: `Waist (${imperial() ? 'in' : 'cm'})` }[k];
-    hint.textContent = k === 'vo2max' ? 'From a lab test, or Apple Health > Heart > Cardio Fitness. It changes slowly; the Apple Health Shortcut brings in the watch estimate on its own.' : '';
+    hint.textContent = k === 'vo2max' ? appleOn() ? 'From a lab test, or Apple Health > Heart > Cardio Fitness. It changes slowly; the Apple Health Shortcut brings in the watch estimate on its own.' : 'From a lab test, or Apple Health > Heart > Cardio Fitness. It changes slowly, so an update every month or two is plenty.' : '';
   };
   kindSel.addEventListener('change', sync);
   const dateIn = h('input', { class: 'input', type: 'date', id: 'ms-date', value: todayISO(), max: todayISO() });

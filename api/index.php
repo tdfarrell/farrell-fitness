@@ -40,6 +40,7 @@ try {
     ensure_schema();
     // Routes that do their own auth / produce non-JSON output.
     if (str_starts_with($route, 'whoop/') && !whoop_enabled()) fail(404, 'WHOOP is turned off');
+    if (in_array($route, ['sync/health', 'health/sync/status'], true) && !apple_health_enabled()) fail(404, 'Apple Health is turned off');
     if ($route === 'whoop/connect') { route_whoop_connect(); exit; }
     if ($route === 'whoop/callback') { route_whoop_callback(); exit; }
     if ($route === 'cron/whoop') { json_out(route_cron_whoop()); exit; }
@@ -628,7 +629,8 @@ function route_summary(int $uid, string $m) {
         'settings' => get_settings($uid),
         'checkins' => route_checkins($uid, 'GET')['checkins'],
         'whoop' => whoop_status($uid),
-        'health_sync_at' => health_sync_last($uid),
+        'apple_health' => ['enabled' => apple_health_enabled()],
+        'health_sync_at' => apple_health_enabled() ? health_sync_last($uid) : null,
     ];
 }
 

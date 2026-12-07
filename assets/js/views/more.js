@@ -1,7 +1,7 @@
 // More: everything that isn't a bottom tab.
 import { h, icon, fmt0, timeAgo, relDay, todayISO, toast, relDayLc, shortDate } from '../ui.js';
 import { get, post } from '../api.js';
-import { state, loadSummary, fmtW, wUnit } from '../store.js';
+import { state, loadSummary, fmtW, wUnit, appleOn } from '../store.js';
 import { pageHead } from '../components.js';
 import { PHASE_TYPES } from '../phases.js';
 
@@ -52,7 +52,7 @@ export async function render(root) {
       ]),
       group('App', [
         summary.whoop.enabled ? row('#/whoop', 'whoop', 'WHOOP', summary.whoop.connected ? `Synced ${timeAgo(summary.whoop.last_sync_at)}` : 'Not connected') : null,
-        row('#/settings/sync', 'bell', 'Reminders and sync', summary.health_sync_at ? `Apple Health synced ${timeAgo(summary.health_sync_at)}` : 'Notifications, Apple Health, backups'),
+        row('#/settings/sync', 'bell', 'Reminders and sync', appleOn() && summary.health_sync_at ? `Apple Health synced ${timeAgo(summary.health_sync_at)}` : appleOn() ? 'Notifications, Apple Health, backups' : 'Notifications, smart scale, backups'),
         state.user?.is_admin ? row('#/users', 'users', 'Users', 'Add people and manage accounts') : null,
         row('#/settings', 'settings', 'Settings', 'Goals, units, account, data export'),
       ].filter(Boolean)),

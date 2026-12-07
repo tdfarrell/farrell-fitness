@@ -2,7 +2,7 @@
 // your last photo), and a side-by-side or slider comparison of two dates.
 import { h, icon, fmt0, fmt1, todayISO, shortDate, relDay, openSheet, toast, confirmSheet, relDayLc } from '../ui.js';
 import { get, post } from '../api.js';
-import { state, loadSummary, imperial, fmtW, wUnit, toDisplayW, markStale } from '../store.js';
+import { state, loadSummary, imperial, fmtW, wUnit, toDisplayW, fromDisplayW, markStale } from '../store.js';
 import { pageHead, loading } from '../components.js';
 import { chart, dateTicks } from '../charts.js';
 import { addDays, daysBetween } from '../tdee.js';
@@ -30,6 +30,8 @@ const fmtLenDiff = (cm) => {
 const photoUrl = (id, thumb) => `api/?r=photos/file&id=${id}${thumb ? '&size=thumb' : ''}`;
 
 let selectedPart = 'waist';
+let historyKind = null; // the Entries card follows the selected measurement until you pick another
+let historyAll = false;
 
 export async function render(root, params) {
   if (params[0] === 'photos') return renderPhotos(root);
@@ -164,9 +166,73 @@ async function renderMeasurements(root) {
       bodySwitch('measure'),
       h('div', { class: 'row' }, whtrCard(body, settings, refresh), gripCard(grip.measurements, refresh)),
       h('div', { class: 'row' },
-        h('div', { class: 'grow-2 stack' }, comp, chartCard),
+        h('div', { class: 'grow-2 stack' }, comp, chartCard, historyCard([...body.measurements, ...grip.measurements], refresh)),
         h('div', { class: 'grow-3 stack' }, table,
           h('p', { class: 'note small' }, 'Measure first thing in the morning, relaxed, at the same spot each time. Arms flexed at the peak; thighs midway between hip and knee; waist at the navel.')))));
+}
+
+/* ---------- entries: every reading, to fix or delete a wrong one ---------- */
+
+const HISTORY_KINDS = [...BODY_PARTS, ['body_fat', 'Body fat'], ['grip', 'Grip strength']];
+const KIND_LABEL = Object.fromEntries(HISTORY_KINDS);
+
+function entryText(m) {
+  if (m.kind === 'body_fat') return `${fmt1(m.value)}%`;
+  if (m.kind === 'grip') return `L ${fmt0(toDisplayW(m.value))}${m.value2 ? `, R ${fmt0(toDisplayW(m.value2))}` : ''} ${wUnit()}`;
+  return `${fmtLen(m.value)} ${lenUnit()}`;
+}
+
+/** Every entry of one measurement, newest first. Tap one to change or delete it. */
+function historyCard(all, refresh) {
+  const kinds = HISTORY_KINDS.filter(([k]) => all.some(m => m.kind === k));
+  if (!kinds.length) return null;
+  const want = historyKind || selectedPart;
+  const kind = kinds.some(([k]) => k === want) ? want : kinds[0][0];
+  const rows = all.filter(m => m.kind === kind).sort((a, b) => (a.date < b.date ? 1 : -1));
+  const shown = historyAll ? rows : rows.slice(0, 6);
+  const pick = h('select', { class: 'input', style: { width: 'auto', minWidth: '0' }, 'aria-label': 'Which measurement',
+    onchange: (e) => { historyKind = e.target.value; if (PART[historyKind]) selectedPart = historyKind; historyAll = false; refresh(); } },
+    ...kinds.map(([k, l]) => h('option', { value: k, selected: k === kind }, l)));
+  return h('section', { class: 'card', 'aria-label': 'Entries', style: { gap: 0 } },
+    h('div', { class: 'card-head', style: { alignItems: 'center', marginBottom: '6px' } }, h('h2', null, 'Entries'), pick),
+    h('p', { class: 'small muted', style: { margin: '0 0 8px' } }, 'Tap an entry to fix or delete it.'),
+    ...shown.map(m => h('button', { class: 'meas-row', style: { gridTemplateColumns: 'minmax(0, 1fr) auto 20px' }, onclick: () => editEntry(m, refresh),
+      'aria-label': `${KIND_LABEL[m.kind]} ${entryText(m)} on ${shortDate(m.date)}, edit or delete` },
+      h('span', null, shortDate(m.date)), h('span', { class: 'v' }, entryText(m)), h('span', { class: 'muted', style: { display: 'flex', justifyContent: 'flex-end' } }, icon('right', 16)))),
+    rows.length > 6 ? h('button', { class: 'btn sm', style: { alignSelf: 'flex-start', marginTop: '10px' }, onclick: () => { historyAll = !historyAll; refresh(); } },
+      historyAll ? 'Show fewer' : `Show all ${rows.length}`) : null);
+}
+
+/** Change or delete one entry. */
+function editEntry(m, refresh) {
+  const label = KIND_LABEL[m.kind] || 'Measurement';
+  const num = (id, v) => h('input', { class: 'input', id, type: 'text', inputmode: 'decimal', value: v ?? '', autocomplete: 'off' });
+  const grip = m.kind === 'grip';
+  const a = num('ee-a', grip ? fmt0(toDisplayW(m.value)) : m.kind === 'body_fat' ? fmt1(m.value) : fmtLen(m.value));
+  const b = grip ? num('ee-b', m.value2 ? fmt0(toDisplayW(m.value2)) : '') : null;
+  const unit = grip ? wUnit() : m.kind === 'body_fat' ? '%' : lenUnit();
+  const read = (el) => { const raw = el.value.trim().replace(',', '.'); return raw === '' || Number.isNaN(+raw) ? null : +raw; };
+  const s = openSheet({
+    title: `${label}, ${shortDate(m.date)}`,
+    body: h('form', { class: 'stack', onsubmit: async (e) => {
+      e.preventDefault();
+      const v = read(a);
+      if (v == null) { toast('Enter a value, or delete the entry', 'error'); return; }
+      const value = grip ? fromDisplayW(v) : m.kind === 'body_fat' ? v : fromLen(v);
+      const value2 = grip ? (read(b) == null ? null : fromDisplayW(read(b))) : null;
+      try { await post('measurements/save', { kind: m.kind, date: m.date, value: Math.round(value * 100) / 100, value2: value2 == null ? null : Math.round(value2 * 100) / 100 }); s.close(); toast('Entry updated'); markStale(); refresh(); }
+      catch (err) { toast(err.message, 'error'); }
+    } },
+      h('label', { class: 'field', for: 'ee-a' }, grip ? `Left hand (${unit})` : `${label} (${unit})`, a),
+      grip ? h('label', { class: 'field', for: 'ee-b' }, `Right hand (${unit})`, b) : null,
+      h('div', { class: 'grid-2' },
+        h('button', { class: 'btn danger', type: 'button', onclick: async () => {
+          if (!(await confirmSheet(`Delete this ${label.toLowerCase()} entry?`, `${entryText(m)} from ${shortDate(m.date)}. This can't be undone.`))) return;
+          try { await post('measurements/delete', { id: m.id }); s.close(); toast('Entry deleted'); markStale(); refresh(); }
+          catch (err) { toast(err.message, 'error'); }
+        } }, 'Delete'),
+        h('button', { class: 'btn primary', type: 'submit' }, 'Save'))),
+  });
 }
 
 /** Enter a set of measurements for one day. Exported for the + button. */

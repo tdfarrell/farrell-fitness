@@ -15,7 +15,7 @@ $tmp = sys_get_temp_dir() . '/ff_api_' . getmypid();
 $my = getenv('FF_TEST_MYSQL') ? explode(';', getenv('FF_TEST_MYSQL')) : null;
 $dbCfg = $my ? ['driver' => 'mysql', 'host' => $my[0], 'name' => $my[1], 'user' => $my[2], 'pass' => $my[3] ?? ''] : ['driver' => 'sqlite', 'sqlite_path' => "$tmp.sqlite"];
 $cfg = ['db' => $dbCfg, 'data_dir' => "$tmp-data", 'base_url' => 'http://127.0.0.1:8099', 'timezone' => 'America/New_York',
-    'usda_api_key' => 'TEST', 'whoop' => ['enabled' => true, 'client_id' => '', 'client_secret' => ''], 'cron_secret' => str_repeat('x', 32)];
+    'usda_api_key' => 'TEST', 'whoop' => ['enabled' => true, 'client_id' => '', 'client_secret' => ''], 'apple_health' => ['enabled' => false], 'cron_secret' => str_repeat('x', 32)];
 file_put_contents("$tmp.php", '<?php return ' . var_export($cfg, true) . ';');
 putenv("FF_CONFIG=$tmp.php");
 
@@ -690,8 +690,8 @@ check($st === 200 && $day && $day['share'] === 50 && ($r['top'][0]['name'] ?? ''
 [, $r] = api('foods/save', ['food' => ['name' => 'Bar and oats', 'source' => 'recipe', 'kcal' => 380, 'recipe' => ['servings' => 1, 'ingredients' => [['food_id' => $bar, 'grams' => 50], ['food_id' => $oats, 'grams' => 150]]]]]);
 check(abs(($r['food']['upf'] ?? -1) - 0.25) < 0.01, 'a recipe is ultra-processed by the calorie share of its ingredients');
 
-/* WHOOP switched off (the default): nothing reads from it, its routes are gone */
-$cfgOff = $cfg; $cfgOff['whoop']['enabled'] = false;
+/* WHOOP switched off and Apple Health on (the setup before December 7): nothing reads from WHOOP, its routes are gone */
+$cfgOff = $cfg; $cfgOff['whoop']['enabled'] = false; $cfgOff['apple_health']['enabled'] = true;
 file_put_contents("$tmp.php", '<?php return ' . var_export($cfgOff, true) . ';');
 clearstatcache(); usleep(2200000); // let the server see the new file (opcache rechecks timestamps every 2 seconds)
 [$st, $r] = api('summary', null, ['from' => $yday, 'to' => $today]);
@@ -747,6 +747,60 @@ check($st === 200 && abs((float) q_val("SELECT weight_kg FROM weights WHERE user
 [$st, $r] = api('settings', ['step_floor' => 9100, 'max_hr' => 400, 'health' => ['rhr' => false]]);
 check($st === 200 && $r['settings']['step_floor'] === 9000 && $r['settings']['max_hr'] === 230 && $r['settings']['health']['rhr'] === false && $r['settings']['health']['steps'] === true, 'step floor rounds to 500, max heart rate clamped, health switches saved');
 api('settings', ['step_floor' => null, 'health' => ['rhr' => true]]);
+
+/* Fixing or deleting a body measurement entry */
+api('measurements/save_many', ['date' => $yday, 'values' => ['waist' => 90.5, 'neck' => 40]]);
+$wid = (int) q_val("SELECT id FROM measurements WHERE user_id = 1 AND kind = 'waist' AND date = ?", [$yday]);
+[$st] = api('measurements/save', ['kind' => 'waist', 'date' => $yday, 'value' => 88.9]);
+check($st === 200 && (float) q_val('SELECT value FROM measurements WHERE id = ?', [$wid]) === 88.9, 'a measurement entry can be corrected in place');
+[$st] = api('measurements/delete', ['id' => $wid]);
+[, $body] = api('body');
+check($st === 200 && !q_val('SELECT 1 FROM measurements WHERE id = ?', [$wid]) && !array_filter($body['measurements'], fn($m) => $m['id'] === $wid)
+    && q_val("SELECT 1 FROM measurements WHERE user_id = 1 AND kind = 'neck' AND date = ?", [$yday]), 'deleting one entry removes only that entry');
+db_insert('users', ['username' => 'other', 'password_hash' => 'x', 'settings' => null, 'created_at' => time()]);
+$theirs = db_insert('measurements', ['user_id' => (int) q_val("SELECT id FROM users WHERE username = 'other'"), 'date' => $yday, 'kind' => 'waist', 'value' => 80]);
+api('measurements/delete', ['id' => $theirs]);
+check((bool) q_val('SELECT 1 FROM measurements WHERE id = ?', [$theirs]), "you can't delete someone else's measurement");
+
+/* Back to the default: WHOOP on, Apple Health switched off (kept, unused) */
+file_put_contents("$tmp.php", '<?php return ' . var_export($cfg, true) . ';');
+clearstatcache(); usleep(2200000);
+[$st] = api('sync/health', ['key' => $hkey, 'steps' => '5000', 'steps_dates' => $d0], [], ['anonymous' => true]);
+[$st2] = api('health/sync/status');
+[, $sum] = api('summary', null, ['from' => $yday, 'to' => $today]);
+check($st === 404 && $st2 === 404 && $sum['apple_health']['enabled'] === false && $sum['health_sync_at'] === null && $sum['whoop']['enabled'] === true,
+    'Apple Health off: its routes answer 404, WHOOP is on');
+q('DELETE FROM whoop_daily WHERE user_id = 1');
+db_insert('whoop_daily', ['user_id' => 1, 'date' => $yday, 'step_count' => 11234, 'kcal' => 3100, 'rhr' => 52, 'recovery' => 66, 'sleep_hours' => 7.2]);
+[, $sum] = api('summary', null, ['from' => $yday, 'to' => $today]);
+$ah = $sum['days'][0]['ah'] ?? [];
+check(($ah['source'] ?? '') === 'whoop' && $ah['steps'] === 11234 && $ah['rhr'] == 52 && $ah['active_kcal'] > 0 && $ah['active_kcal'] < 3100 && $ah['vo2max'] === null,
+    'WHOOP feeds the daily numbers: steps, active energy (less resting), resting heart rate');
+$stepsHabit = (int) q_val("SELECT id FROM habits WHERE user_id = 1 AND kind = 'steps'");
+[, $hb] = api('habits', null, ['date' => $yday]);
+$sh = array_values(array_filter($hb['habits'], fn($x) => $x['kind'] === 'steps'))[0] ?? null;
+check(!$stepsHabit || ($sh && ($sh['value'] ?? null) == 11234 && ($sh['source'] ?? '') === 'whoop'), 'the steps habit checks itself from WHOOP');
+// A WHOOP run nobody logged counts toward Output from its zones; a lift logged in the app picks up the WHOOP workout at the same time.
+db_insert('whoop_workouts', ['user_id' => 1, 'whoop_id' => 'w-zones-run', 'date' => $yday, 'sport' => 'Running', 'start_at' => date('c', strtotime("$yday 06:00")), 'end_at' => date('c', strtotime("$yday 06:40")),
+    'strain' => 11, 'avg_hr' => 152, 'zones' => json_encode([60, 120, 600, 900, 600, 120])]);
+db_insert('whoop_workouts', ['user_id' => 1, 'whoop_id' => 'w-zones-lift', 'date' => $yday, 'sport' => 'Weightlifting', 'start_at' => date('c', strtotime("$yday 17:00")), 'end_at' => date('c', strtotime("$yday 18:00")),
+    'strain' => 8, 'avg_hr' => 118, 'zones' => json_encode([900, 1500, 900, 300, 0, 0])]);
+$lift = db_insert('workouts', ['user_id' => 1, 'date' => $yday, 'name' => 'WHOOP matched lift', 'duration_min' => 55, 'started_at' => strtotime("$yday 17:02"), 'created_at' => strtotime("$yday 18:00")]);
+[$st, $out] = api('output', null, ['from' => $yday, 'to' => $yday]);
+$acts = $out['days'][0]['activities'] ?? [];
+$run = array_values(array_filter($acts, fn($a) => $a['type'] === 'whoop' && str_starts_with($a['name'], 'Run')))[0] ?? null;
+$lw = array_values(array_filter($acts, fn($a) => $a['type'] === 'workout' && $a['id'] === $lift))[0] ?? null;
+check($st === 200 && $run && $run['source'] === 'whoop' && $run['heart'] > 0 && $run['avg_hr'] === 152, 'Output: a WHOOP-only run counts from its heart rate zones');
+check($lw && str_starts_with($lw['source'], 'whoop') && $lw['avg_hr'] === 118 && !array_filter($acts, fn($a) => $a['type'] === 'whoop' && str_contains($a['name'], 'Strength')),
+    'Output: a logged lift uses the WHOOP workout at the same time, which is not counted twice');
+// Configs from before the switch: no "enabled" key, keys filled in, means on.
+$cfgLegacy = $cfg; unset($cfgLegacy['whoop']['enabled'], $cfgLegacy['apple_health']); $cfgLegacy['whoop']['client_id'] = 'abc'; $cfgLegacy['whoop']['client_secret'] = 'def';
+file_put_contents("$tmp.php", '<?php return ' . var_export($cfgLegacy, true) . ';');
+clearstatcache(); usleep(2200000);
+[, $sum] = api('summary', null, ['from' => $yday, 'to' => $today]);
+check($sum['whoop']['enabled'] === true && $sum['apple_health']['enabled'] === false, 'an older config with WHOOP keys and no switch: WHOOP on, Apple Health off');
+file_put_contents("$tmp.php", '<?php return ' . var_export($cfg, true) . ';');
+clearstatcache(); usleep(2200000);
 
 /* upgrading from version 7: planks never logged with reps are held for time */
 $oldPlank = db_insert('exercises', ['user_id' => 1, 'name' => 'plank', 'muscle' => 'Core', 'archived' => 0]);

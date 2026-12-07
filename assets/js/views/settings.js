@@ -1,6 +1,6 @@
 import { h, fmt1, toast, timeAgo, confirmSheet } from '../ui.js';
 import { get, post } from '../api.js';
-import { state, loadSummary, markStale, applyTheme, imperial } from '../store.js';
+import { state, loadSummary, markStale, applyTheme, imperial, activitySource } from '../store.js';
 import { pageHead } from '../components.js';
 import { installPrompt } from '../pwa.js';
 import { gripHandle, makeSortable } from '../sortable.js';
@@ -109,7 +109,7 @@ export async function render(root, params = []) {
       field('Starting expenditure (optional)', inp('st-init', s.initial_expenditure ?? '', { inputmode: 'numeric', placeholder: 'e.g. from MacroFactor' }), 'If you know your expenditure from another app, enter it to skip the warm-up period.')),
     h('section', { class: 'card', 'aria-label': 'Heart rate' },
       h('h2', null, 'Heart rate'),
-      h('p', { class: 'note small' }, 'Output and heart rate zones measure effort within your own range, from resting to max. Resting heart rate comes from Apple Health.'),
+      h('p', { class: 'note small' }, `Output and heart rate zones measure effort within your own range, from resting to max.${activitySource() ? ` Resting heart rate comes from ${activitySource()}.` : ''}`),
       h('div', { class: 'form-grid' },
         field('Max heart rate (optional)', inp('st-maxhr', s.max_hr ?? '', { inputmode: 'numeric', placeholder: `${Math.round(208 - 0.7 * (new Date().getFullYear() - s.birth_year))} from your age` }), 'Leave blank to use 208 − 0.7 × age. Enter one from a hard test if you have it.')),
       h('label', { class: 'check-row' }, h('input', { type: 'checkbox', id: 'st-hrmeds', checked: !!s.hr_meds }),

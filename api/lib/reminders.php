@@ -127,7 +127,7 @@ function run_reminders_for(int $uid, int $now): array {
 
     // Steps: only when Apple Health has sent today's count and you're more than 1,000 short of the floor.
     if ($r['steps']['on'] && $isDue('steps', $r['steps']['time'])) {
-        $steps = q_val('SELECT steps FROM health_daily WHERE user_id = ? AND date = ?', [$uid, $date]);
+        $steps = health_daily_between($uid, $date, $date)[$date]['steps'] ?? null;
         $floor = step_floor($s);
         if ($steps === null || (int) $steps >= $floor - 1000) reminder_mark($uid, 'steps', $date);
         else $send('steps', ['title' => number_format($floor - (int) $steps) . ' steps to your floor', 'body' => number_format((int) $steps) . ' so far today. A 15-minute walk covers about 1,800.', 'url' => '#/today']);

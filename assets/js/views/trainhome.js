@@ -1,7 +1,7 @@
 // Train overview: what's next, this week, 12-week trends, a month calendar, recent sessions and records.
 import { h, icon, fmt0, fmt1, todayISO, shortDate, relDay, openSheet, recoveryColor, relDayLc } from '../ui.js';
 import { get } from '../api.js';
-import { state, loadSummary, wUnit, toDisplayW, liftDisplay, whoopOn } from '../store.js';
+import { state, loadSummary, wUnit, toDisplayW, liftDisplay, whoopOn, appleOn } from '../store.js';
 import { loadDaytime } from '../daytime.js';
 import { pageHead } from '../components.js';
 import { chart, dateTicks } from '../charts.js';
@@ -308,7 +308,7 @@ function strengthCard(day) {
         h('span', { class: 'label' }, l.change_pct == null ? '' : `${l.change_pct >= 0 ? '+' : '−'}${fmt0(Math.abs(l.change_pct))}%`))))));
 }
 
-/** Apple Watch exercise minutes this week, moderate and vigorous, against the 150-minute guideline. */
+/** Exercise minutes this week (WHOOP workouts, or Apple Watch when Apple Health is on), moderate and vigorous, against the 150-minute guideline. */
 function activeCard(day) {
   const wk = day?.active?.week;
   if (!wk || !wk.some(d => d.minutes != null)) return null;
@@ -326,7 +326,7 @@ function activeCard(day) {
     h('div', { class: 'legend' },
       h('span', null, h('i', { style: { width: '10px', height: '10px', borderRadius: '2px', background: 'var(--primary)' } }), 'Moderate'),
       h('span', null, h('i', { style: { width: '10px', height: '10px', borderRadius: '2px', background: 'var(--kcal)' } }), 'Vigorous'),
-      h('span', null, 'From Apple Watch exercise minutes')));
+      h('span', null, appleOn() ? 'From Apple Watch exercise minutes' : 'From your WHOOP workouts')));
 }
 
 function pickRoutine(routines) {

@@ -2,7 +2,7 @@
 // what changed, and the step floor for this phase (with its nudge and habit).
 import { h, icon, fmt0, todayISO, toast } from '../ui.js';
 import { get, post } from '../api.js';
-import { state, loadSummary, markStale, toDisplayW, wUnit } from '../store.js';
+import { state, loadSummary, markStale, toDisplayW, wUnit, activitySource } from '../store.js';
 import { pageHead, loading } from '../components.js';
 import { addDays } from '../tdee.js';
 import { mean } from '../stats.js';
@@ -60,7 +60,7 @@ export async function renderExpenditure(root) {
       workMinBefore: workMin(addDays(today, -35), addDays(today, -29)), workMinNow: workMin(addDays(today, -7), addDays(today, -1)) }) : null;
     const kgDrop = kgAt(addDays(today, -28)) != null && model.trendKg != null ? model.trendKg - kgAt(addDays(today, -28)) : null;
     const rows = split ? [
-      ['Fewer steps', sBefore != null && sNow != null ? `${fmt0(Math.round(sBefore / 100) * 100)} to ${fmt0(Math.round(sNow / 100) * 100)} a day` : 'No Apple Health steps yet', split.steps],
+      ['Fewer steps', sBefore != null && sNow != null ? `${fmt0(Math.round(sBefore / 100) * 100)} to ${fmt0(Math.round(sNow / 100) * 100)} a day` : `No ${activitySource() || ''} steps yet`.replace('  ', ' '), split.steps],
       [kgDrop != null && kgDrop > 0 ? 'Heavier body' : 'Lighter body', kgDrop != null ? `Trend weight ${kgDrop <= 0 ? 'down' : 'up'} ${fmt0(Math.abs(toDisplayW(kgDrop)) * 10) / 10} ${wUnit()}` : 'Not enough weigh-ins', split.body],
       ['Workouts', 'Minutes trained, week against week', split.work],
       ['Other', 'Not explained by the watch', split.other],
@@ -152,7 +152,7 @@ function trendChart(weeks, exp, phaseIdx) {
   const bw = (W - 8) / n;
   const sMax = Math.max(11000, ...weeks.map(w => w.steps || 0)) * 1.05;
   const ev = exp.filter(v => v != null);
-  if (!ev.length && !weeks.some(w => w.steps != null)) return h('p', { class: 'empty small' }, 'Not enough data yet. Steps come from Apple Health.');
+  if (!ev.length && !weeks.some(w => w.steps != null)) return h('p', { class: 'empty small' }, `Not enough data yet.${activitySource() ? ` Steps come from ${activitySource()}.` : ''}`);
   const eLo = Math.min(...ev) - 40, eHi = Math.max(...ev) + 40;
   const svg = h('svg', { class: 'chart', viewBox: `0 0 ${W} ${H}`, role: 'img',
     'aria-label': `12 weeks of weekly step averages${ev.length ? ` and expenditure, from ${fmt0(ev[0])} to ${fmt0(ev[ev.length - 1])} kcal` : ''}` });

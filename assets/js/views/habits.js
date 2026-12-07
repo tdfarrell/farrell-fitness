@@ -4,14 +4,14 @@ import { get, post } from '../api.js';
 import { pageHead, loading, dateHead, dayLabel } from '../components.js';
 import { addDays } from '../tdee.js';
 import { gripHandle, makeSortable } from '../sortable.js';
-import { state, whoopOn } from '../store.js';
+import { state, whoopOn, activitySource } from '../store.js';
 
 const SLOTS = [['morning', 'Morning'], ['day', 'During the day'], ['evening', 'Evening']];
 export const KINDS = [
   ['check', 'Tick it off', 'You check it off yourself.'],
   ['minutes', 'Minutes', 'Enter minutes. Done when you reach the target.'],
   ['count', 'Count', 'Enter a number, such as glasses of water. Done at the target.'],
-  ['steps', 'Steps (Apple Health)', 'Checks itself when your Apple Watch steps reach the target.'],
+  ['steps', 'Steps', 'Checks itself when your steps from WHOOP (or Apple Health) reach the target.'],
   ['sleep', 'Sleep (WHOOP)', 'Checks itself when last night’s sleep reaches the target hours.'],
   ['weigh_in', 'Weigh in', 'Checks itself when you log a weight.'],
   ['meds', 'Meds and supplements', 'Checks itself when everything on your Health list is taken.'],
@@ -27,7 +27,7 @@ const HAS_TARGET = new Set(['minutes', 'count', 'steps', 'sleep', 'mobility']);
 const fmtWater = (ml) => (state.settings?.units === 'metric' ? `${fmt1(ml / 1000).replace('.0', '')} L` : `${fmt0(ml / 29.5735)} oz`);
 
 function subText(x) {
-  if (x.kind === 'steps') return x.value != null ? `${fmt0(x.value)} of ${fmt0(x.target || 10000)}` : `Goal ${fmt0(x.target || 10000)}. Waiting for Apple Health`;
+  if (x.kind === 'steps') return x.value != null ? `${fmt0(x.value)} of ${fmt0(x.target || 10000)}` : `Goal ${fmt0(x.target || 10000)}. Waiting for ${activitySource() || 'steps'}`;
   if (x.kind === 'sleep') return x.value != null ? `Last night ${Math.floor(x.value)}h ${String(Math.round((x.value % 1) * 60)).padStart(2, '0')}m` : `Goal ${fmt1(x.target || 7).replace('.0', '')} h. Waiting for WHOOP`;
   if (x.kind === 'minutes') return x.value != null ? `${fmt0(x.value)} of ${fmt0(x.target)} min` : `${fmt0(x.target || 0)} min goal`;
   if (x.kind === 'count') return x.value != null ? `${fmt0(x.value)} of ${fmt0(x.target)}` : `Goal ${fmt0(x.target || 0)}`;

@@ -1,6 +1,6 @@
 import { h, icon, fmt0, fmt1, signed, longDate, todayISO, recoveryColor, relDay, toast, timeAgo } from '../ui.js';
 import { get, post } from '../api.js';
-import { state, loadSummary, fmtW, wUnit, toDisplayW, whoopOn } from '../store.js';
+import { state, loadSummary, fmtW, wUnit, toDisplayW, whoopOn, appleOn, activitySource } from '../store.js';
 import { pageHead, calorieCard, whoopCard } from '../components.js';
 import { loadDaytime, stepFloor, stepAverage, hasHealth } from '../daytime.js';
 import { computeInsights } from './insights.js';
@@ -43,7 +43,7 @@ export async function render(root) {
   const head = pageHead(longDate(today), 'Today', [
     whoopOn() && w?.recovery != null ? h('a', { class: 'chip-btn phone-only', href: '#/whoop', 'aria-label': `Recovery ${w.recovery} percent, open WHOOP details` },
       h('span', { class: 'dot', style: { background: recoveryColor(w.recovery) }, 'aria-hidden': 'true' }), `Recovery ${w.recovery}%`) : null,
-    summary.health_sync_at ? h('a', { class: 'chip-btn sync-chip', href: '#/settings/sync', 'aria-label': `Apple Health synced ${timeAgo(summary.health_sync_at)}, open sync settings` },
+    appleOn() && summary.health_sync_at ? h('a', { class: 'chip-btn sync-chip', href: '#/settings/sync', 'aria-label': `Apple Health synced ${timeAgo(summary.health_sync_at)}, open sync settings` },
       icon('check', 14), `Watch synced ${syncTime(summary.health_sync_at)}`) : null,
     h('a', { class: 'icon-btn phone-only', href: '#/settings', 'aria-label': 'Settings' }, icon('settings')),
     h('button', { class: 'btn sm desk-only', onclick: () => openWeightSheet({ onDone: () => rerender(root) }) }, 'Log weight'),
@@ -185,7 +185,7 @@ export async function render(root) {
   }) : null;
 
   const plannedToday = plan?.occurrences || [];
-  // Activity from Apple Health: steps against your floor, active energy, exercise minutes, resting heart rate.
+  // Activity from WHOOP (or Apple Health when it's on): steps against your floor, active energy, exercise minutes, resting heart rate.
   const ah = tday.ah || {};
   const floor = stepFloor(settings);
   const avg7 = stepAverage(days, 7);
@@ -194,8 +194,9 @@ export async function render(root) {
   const rhrDelta = ah.rhr != null && rhrNormal ? Math.round(ah.rhr - rhrNormal.median) : null;
   const short = ah.steps != null ? Math.max(0, floor - ah.steps) : null;
   const statBox = (v, l) => h('span', { class: 'stat' }, h('span', { class: 'num', style: { fontSize: '22px' } }, v), h('span', { class: 'label' }, l));
-  const activityCard = healthOn ? h('section', { class: 'card activity-card', 'aria-label': 'Activity from Apple Health' },
-    h('div', { class: 'card-head' }, h('h2', null, 'Activity'), h('span', { class: 'small muted' }, 'from Apple Health')),
+  const src = activitySource();
+  const activityCard = healthOn ? h('section', { class: 'card activity-card', 'aria-label': `Activity from ${src}` },
+    h('div', { class: 'card-head' }, h('h2', null, 'Activity'), h('span', { class: 'small muted' }, `from ${src}`)),
     h('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
       h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' } },
         h('span', { class: 'num', style: { fontSize: '34px', lineHeight: 1 } }, ah.steps != null ? fmt0(ah.steps) : '-', h('span', { class: 'unit' }, ' steps')),
@@ -212,10 +213,15 @@ export async function render(root) {
       h('span', { class: 'main small inline' }, 'Your 7-day step average is ', h('b', null, fmt0(avg7)), `, under your floor${state.phase?.type === 'lose' ? ' for this fat-loss phase' : ''}.`,
         short ? ` About ${fmt0(Math.ceil(short / 10) * 10)} more today ${ah.steps >= avg7 ? 'keeps it climbing' : 'reaches it'}.` : '')) : null,
     daytime?.active?.week ? h('span', { class: 'small muted' }, `This week: ${fmt0(weekMins)} active minutes of the 150 guideline`) : null)
-    : h('a', { class: 'card linkish', href: '#/settings/sync', 'aria-label': 'Set up Apple Health', style: { textDecoration: 'none', color: 'inherit', gap: '6px' } },
+    : appleOn() ? h('a', { class: 'card linkish', href: '#/settings/sync', 'aria-label': 'Set up Apple Health', style: { textDecoration: 'none', color: 'inherit', gap: '6px' } },
       h('h2', null, 'Activity'),
       h('span', { class: 'small muted' }, 'Bring in steps, active energy, exercise minutes and heart rate from your Apple Watch with one iPhone Shortcut.'),
-      h('span', { class: 'small', style: { fontWeight: 600, color: 'var(--primary)' } }, 'Set up Apple Health'));
+      h('span', { class: 'small', style: { fontWeight: 600, color: 'var(--primary)' } }, 'Set up Apple Health'))
+    : whoopOn() && !summary.whoop?.connected ? h('a', { class: 'card linkish', href: '#/settings', 'aria-label': 'Connect WHOOP', style: { textDecoration: 'none', color: 'inherit', gap: '6px' } },
+      h('h2', null, 'Activity'),
+      h('span', { class: 'small muted' }, 'Bring in steps, recovery, sleep, strain and workouts from your WHOOP.'),
+      h('span', { class: 'small', style: { fontWeight: 600, color: 'var(--primary)' } }, 'Connect WHOOP'))
+    : null;
 
   // The strongest pattern from Insights.
   let topInsight = null;
@@ -257,6 +263,8 @@ export async function render(root) {
       intro,
       checkin.due ? checkinLink : null,
       h('div', { class: 'row' }, kcalCard, whoopOn() ? h('div', { class: 'grow-2', style: { display: 'flex' } }, whoopCard(w, summary.whoop, avgRec)) : h('div', { class: 'grow-2', style: { display: 'flex', flexDirection: 'column' } }, activityCard)),
+      // With WHOOP on, recovery and sleep take the slot beside calories and Activity gets its own row.
+      whoopOn() && activityCard ? h('div', { class: 'row' }, activityCard) : null,
       planCard,
       insightCard,
       habitsCard || medsCard ? h('div', { class: 'row' }, habitsCard, medsCard) : null,

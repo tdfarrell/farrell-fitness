@@ -19,6 +19,10 @@ export const state = {
 export function markStale() { state.stale = true; }
 /** WHOOP is switched off on the server unless config turns it on; everything WHOOP hides while it's off. */
 export const whoopOn = () => !!state.summary?.whoop?.enabled;
+/** Apple Health (the iPhone Shortcut) is switched off on the server unless turned back on there. */
+export const appleOn = () => !!state.summary?.apple_health?.enabled;
+/** Where steps, active energy and resting heart rate come from: 'WHOOP', 'Apple Health' or null. */
+export const activitySource = () => (appleOn() ? 'Apple Health' : whoopOn() ? 'WHOOP' : null);
 
 export async function loadSummary(force = false) {
   if (!force && !state.stale && state.summary) return state;

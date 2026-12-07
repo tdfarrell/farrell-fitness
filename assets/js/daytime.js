@@ -1,4 +1,4 @@
-// Daytime data from Apple Health (steps, active energy, exercise minutes, resting heart rate) and
+// Daytime data from WHOOP or Apple Health (steps, active energy, exercise minutes, resting heart rate) and
 // the patterns built on it. The server bundle (insights/daytime) is cached for a few minutes.
 import { get } from './api.js';
 import { state } from './store.js';
