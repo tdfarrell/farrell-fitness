@@ -37,6 +37,8 @@ jobs:
         run: php tests/api_test.php
       - name: Web push encryption checked against Node's crypto
         run: php tests/webpush_test.php
+      - name: WHOOP sync dates
+        run: php tests/whoop_sync_test.php
       - name: Insights and stats
         run: node tests/stats.test.mjs
       - name: Nutrition, phases and drink insights

@@ -120,6 +120,15 @@ function whoop_local_date(string $iso, ?string $offset): string {
     return $dt->format('Y-m-d');
 }
 
+/**
+ * The day a WHOOP cycle belongs to. A cycle starts when you fall asleep (often the evening before) and
+ * runs to the next sleep, so it's filed under the day you wake up in, like its sleep and recovery:
+ * the local date 12 hours after it starts. Asleep at 11 pm on the 6th or 1 am on the 7th: the 7th.
+ */
+function whoop_cycle_date(string $startIso, ?string $offset): string {
+    return whoop_local_date(gmdate('Y-m-d\TH:i:s\Z', strtotime($startIso) + 12 * 3600), $offset);
+}
+
 /** Heart rate zone durations as JSON seconds [zone0..zone5], or null. */
 function whoop_zones($z): ?string {
     if (!is_array($z)) return null;
@@ -135,7 +144,9 @@ function whoop_sync(int $uid, ?int $days = null): array {
     if (!$row) fail(400, 'WHOOP is not connected');
     if ($days === null) {
         // First sync pulls 90 days; later syncs re-read the last 4 days so late scores land.
-        $days = $row['last_sync_at'] ? max(4, (int) ceil((time() - $row['last_sync_at']) / 86400) + 3) : 90;
+        // 0 means "rebuild": the stored days were cleared (December 2026 date fix), so re-read a year.
+        if ($row['last_sync_at'] !== null && (int) $row['last_sync_at'] === 0) $days = 365;
+        else $days = $row['last_sync_at'] ? max(4, (int) ceil((time() - $row['last_sync_at']) / 86400) + 3) : 90;
     }
     $days = min($days, 365);
     $start = gmdate('Y-m-d\TH:i:s.000\Z', time() - $days * 86400);
@@ -145,7 +156,7 @@ function whoop_sync(int $uid, ?int $days = null): array {
     $cycleDate = [];
 
     foreach (whoop_collection($uid, '/v2/cycle', $start, $end) as $c) {
-        $d = whoop_local_date($c['start'], $c['timezone_offset'] ?? null);
+        $d = whoop_cycle_date($c['start'], $c['timezone_offset'] ?? null);
         $cycleDate[(string) $c['id']] = $d;
         $s = ($c['score_state'] ?? '') === 'SCORED' ? ($c['score'] ?? []) : [];
         $daily[$d] = ($daily[$d] ?? []) + [

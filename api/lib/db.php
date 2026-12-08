@@ -530,7 +530,7 @@ function schema_sql(string $driver): array {
 }
 
 // Bump when the schema changes. Existing databases are brought up to date on the next request.
-const SCHEMA_VERSION = 11;
+const SCHEMA_VERSION = 12;
 
 /** Columns added after the first release: [table, column, type]. */
 function added_columns(): array {
@@ -665,6 +665,15 @@ function migrate_data(PDO $pdo, int $from): void {
     if ($from < 9) {
         // Past workouts get a start time from when they were saved, less their length.
         $pdo->exec('UPDATE workouts SET started_at = created_at - COALESCE(duration_min, 60) * 60 WHERE started_at IS NULL');
+    }
+    if ($from < 12 && $from >= 1) {
+        // WHOOP days were filed under the date each cycle started (often the night before), so
+        // today's recovery, strain and steps landed on yesterday and some days overwrote others.
+        // For connected accounts, clear the copied WHOOP days and re-read a year with the fixed dates on
+        // the next sync. Accounts without a connection can't re-read, so theirs stay. Workouts were always
+        // dated correctly and stay.
+        $pdo->exec('DELETE FROM whoop_daily WHERE user_id IN (SELECT user_id FROM whoop_tokens)');
+        $pdo->exec('UPDATE whoop_tokens SET last_sync_at = 0');
     }
     if ($from < 10) {
         // Every exercise gets a category, what its sets record, a load type, an equipment list and sides.

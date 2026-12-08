@@ -145,6 +145,7 @@ php tests/parsers_test.php                 # USDA / Open Food Facts / WHOOP pars
 node tests/rounds.test.mjs                 # round and interval timer clock
 php tests/api_test.php                     # every API route over HTTP, including database upgrades
 php tests/webpush_test.php                 # push encryption, checked by Node's crypto
+php tests/whoop_sync_test.php              # WHOOP sync against a fake WHOOP: each day lands on the right date
 ```
 
 `FF_TEST_MYSQL="host;db;user;pass" php tests/api_test.php` runs the API tests against MySQL or MariaDB (the database is emptied first).
