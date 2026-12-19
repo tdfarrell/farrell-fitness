@@ -61,7 +61,7 @@ export async function render(root) {
   const occDesc = (o) => {
     if (o.kind === 'strength') {
       const r = rt.routines.find(x => x.id === o.ref_id);
-      return [r ? `${r.exercise_ids.length} exercises` : null, durations[o.title] ? `about ${fmt0(mean(durations[o.title]))} min` : null].filter(Boolean).join(', ');
+      return [r ? [r.exercise_ids.length ? `${r.exercise_ids.length} exercise${r.exercise_ids.length === 1 ? '' : 's'}` : null, (r.blocks || []).length ? `${r.blocks.length} circuit${r.blocks.length === 1 ? '' : 's'}` : null].filter(Boolean).join(' + ') : null, durations[o.title] ? `about ${fmt0(mean(durations[o.title]))} min` : null].filter(Boolean).join(', ');
     }
     if (o.kind === 'cardio') return o.setting ? SETTING_NAME[o.setting] : 'Cardio';
     return 'Stretching';
@@ -90,7 +90,7 @@ export async function render(root) {
       h('span', { style: { display: 'flex', flexDirection: 'column', gap: '2px' } },
         h('span', { class: 'small on-deep-muted' }, routines.length > 1 ? 'Next in your rotation' : 'Your routine'),
         h('span', { class: 'num', style: { fontSize: '32px' } }, next.name),
-        h('span', { class: 'small on-deep-muted' }, [`${next.exercise_ids.length} exercise${next.exercise_ids.length === 1 ? '' : 's'}`,
+        h('span', { class: 'small on-deep-muted' }, [[next.exercise_ids.length ? `${next.exercise_ids.length} exercise${next.exercise_ids.length === 1 ? '' : 's'}` : null, (next.blocks || []).length ? `${next.blocks.length} circuit${next.blocks.length === 1 ? '' : 's'}` : null].filter(Boolean).join(' + '),
           next.last ? `last done ${relDayLc(next.last)}` : 'not done yet',
           durations[next.name] ? `about ${fmt0(mean(durations[next.name]))} min` : null].filter(Boolean).join(', '))),
       recovery != null ? h('a', { class: 'recovery-chip', href: '#/whoop', 'aria-label': `Recovery ${recovery} percent` },

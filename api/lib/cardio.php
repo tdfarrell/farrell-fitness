@@ -208,7 +208,7 @@ function route_training_stats(int $uid, string $m) {
     $allFrom = $first ?: $to;
 
     // Strength.
-    $sets = q_all('SELECT w.id wid, w.date, s.exercise_id, e.name, e.kind, e.measure, s.reps, s.weight_kg, s.warmup, s.duration_s FROM workout_sets s
+    $sets = q_all('SELECT w.id wid, w.date, s.exercise_id, e.name, e.kind, e.measure, s.reps, s.weight_kg, s.warmup, s.duration_s, s.round_no FROM workout_sets s
         JOIN workouts w ON w.id = s.workout_id JOIN exercises e ON e.id = s.exercise_id WHERE w.user_id = ? ORDER BY w.date, w.id, s.position', [$uid]);
     $lift = ['workouts' => [], 'sets' => 0, 'reps' => 0, 'volume_kg' => 0.0];
     $perEx = [];
@@ -231,7 +231,8 @@ function route_training_stats(int $uid, string $m) {
         $p = &$perEx[$id];
         $p['sessions'][$s['wid']] = true;
         $p['volume_kg'] += $vol;
-        $e = e1rm_kg($kg, $reps);
+        // Circuit rounds count toward volume but not the estimated max: a minute of reps isn't a strength test.
+        $e = empty($s['round_no']) ? e1rm_kg($kg, $reps) : null;
         if ($e !== null && ($p['best_e1rm_kg'] === null || $e > $p['best_e1rm_kg'] + 1e-9)) {
             $p['best_e1rm_kg'] = round($e, 2); $p['best_e1rm_date'] = $s['date']; $p['best_e1rm_set'] = ['weight_kg' => $kg, 'reps' => $reps];
         }

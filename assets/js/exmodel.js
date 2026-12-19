@@ -19,7 +19,7 @@ export const LOAD_TYPES = [
 ];
 export const LOAD_NAME = Object.fromEntries(LOAD_TYPES.map(([k, n]) => [k, n]));
 export const EQUIPMENT_ALL = ['Barbell', 'Dumbbell', 'Kettlebell', 'EZ bar', 'Trap bar', 'Smith machine', 'Machine', 'Cable', 'Resistance band', 'Mini band',
-  'Suspension trainer', 'Pull-up bar', 'Dip station', 'Rings', 'Weight vest', 'Dip belt', 'Bench', 'Plyo box', 'Medicine ball', 'Slam ball', 'Sandbag',
+  'Suspension trainer', 'Pull-up bar', 'Dip station', 'Rings', 'Weight vest', 'Dip belt', 'Bench', 'Plyo box', 'Medicine ball', 'Slam ball', 'Sandbag', 'Weight plate',
   'Sled', 'Battle ropes', 'Jump rope', 'Agility ladder', 'Cones', 'Hurdles', 'Heavy bag', 'Landmine', 'Bodyweight', 'Foam roller', 'Other'];
 export const EQUIPMENT_COMMON = ['Barbell', 'Dumbbell', 'Kettlebell', 'Machine', 'Cable', 'Resistance band', 'Pull-up bar', 'Weight vest', 'Dip station', 'Suspension trainer', 'Sled', 'Plyo box'];
 export const MUSCLES = ['Chest', 'Back', 'Shoulders', 'Rear delts', 'Traps', 'Biceps', 'Triceps', 'Forearms', 'Core', 'Quads', 'Hamstrings', 'Glutes', 'Adductors', 'Calves', 'Full body'];

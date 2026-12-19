@@ -3,7 +3,7 @@
 // and assisted bodyweight, bands, holds, carries and sleds, machines, jumps, rounds and cardio distances.
 
 /** Which records filter a record belongs to. */
-const RECORD_FILTERS = ['Lifts', 'Bodyweight', 'Bands', 'Holds', 'Carries and sleds', 'Machines', 'Jumps', 'Rounds', 'Distance'];
+const RECORD_FILTERS = ['Lifts', 'Bodyweight', 'Bands', 'Holds', 'Carries and sleds', 'Machines', 'Jumps', 'Rounds', 'Circuits', 'Distance'];
 
 function route_training_records(int $uid, string $m) {
     $s = get_settings($uid);
@@ -21,7 +21,20 @@ function route_training_records(int $uid, string $m) {
         $cat = $model['category'] ?? $e['category'];
         $meas = $model['measures'] ?? (json_decode($e['measures'] ?? '[]', true) ?: ['reps']);
         $load = $model['load_type'] ?? ($e['load_type'] ?: 'external');
-        foreach (exercise_records($id, $e['name'], $cat, $meas, $load, $list, $s['bands'], $weights, $e['rep_lo'] === null ? null : (int) $e['rep_lo']) as $rec) $out[] = $rec;
+        $straight = array_values(array_filter($list, fn($r) => empty($r['round_no'])));
+        if ($straight) foreach (exercise_records($id, $e['name'], $cat, $meas, $load, $straight, $s['bands'], $weights, $e['rep_lo'] === null ? null : (int) $e['rep_lo']) as $rec) $out[] = $rec;
+        // Circuit rounds: the most reps in one round, at the heaviest weight that has the most.
+        $best = null;
+        foreach ($list as $r) {
+            if (empty($r['round_no']) || !$r['reps']) continue;
+            $sc = (float) $r['weight_kg'] * 1000 + (int) $r['reps'];
+            if (!$best || $sc > $best[0]) $best = [$sc, $r];
+        }
+        if ($best) {
+            $r = $best[1];
+            $out[] = ['exercise_id' => $id, 'filter' => 'Circuits', 'tag' => 'Circuit', 'name' => $e['name'], 'what' => 'Most reps in a circuit round',
+                'value' => ['kind' => 'reps', 'v' => (int) $r['reps'], 'kg' => $r['weight_kg'] === null ? null : (float) $r['weight_kg'], 'equipment' => $r['equipment'] ?: null], 'date' => $r['date']];
+        }
     }
     // Cardio: fastest and longest, and the most rounds for boxing-style sessions.
     $cs = cardio_sessions($uid, '2000-01-01', today());

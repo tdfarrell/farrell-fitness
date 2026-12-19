@@ -93,7 +93,7 @@ function mass_factor(?string $muscle): float {
 /** Everything about the workouts in a range, with their exercises' model. */
 function workouts_with_sets(int $uid, string $from, string $to): array {
     $rows = q_all('SELECT w.id, w.date, w.name, w.duration_min, w.effort, w.started_at, w.created_at, w.blocks,
-            s.exercise_id, s.reps, s.weight_kg, s.rpe, s.warmup, s.duration_s, s.distance_m, s.kcal, s.height_cm, s.band, s.level, s.rounds, s.block,
+            s.exercise_id, s.reps, s.weight_kg, s.rpe, s.warmup, s.duration_s, s.distance_m, s.kcal, s.height_cm, s.band, s.level, s.rounds, s.block, s.round_no, s.equipment,
             e.name ex, e.muscle, e.secondary, e.category, e.measures, e.load_type, e.kind, e.equipment, e.measure, e.per_side, e.rep_lo, e.rep_hi, e.bw_share
         FROM workouts w LEFT JOIN workout_sets s ON s.workout_id = w.id LEFT JOIN exercises e ON e.id = s.exercise_id
         WHERE w.user_id = ? AND w.date BETWEEN ? AND ? ORDER BY w.date, w.id, s.position', [$uid, $from, $to]);
@@ -193,7 +193,7 @@ function whoop_only_load(array $w, array $p): ?array {
 function best_e1rm_map(int $uid, string $to): array {
     $out = [];
     foreach (q_all('SELECT s.exercise_id, s.weight_kg, s.reps FROM workout_sets s JOIN workouts w ON w.id = s.workout_id
-        WHERE w.user_id = ? AND w.date BETWEEN ? AND ? AND s.warmup = 0 AND s.weight_kg > 0 AND s.reps > 0', [$uid, date('Y-m-d', strtotime("$to -180 days")), $to]) as $r) {
+        WHERE w.user_id = ? AND w.date BETWEEN ? AND ? AND s.warmup = 0 AND s.round_no IS NULL AND s.weight_kg > 0 AND s.reps > 0', [$uid, date('Y-m-d', strtotime("$to -180 days")), $to]) as $r) {
         $e = e1rm_kg((float) $r['weight_kg'], (int) $r['reps']);
         $x = (int) $r['exercise_id'];
         if ($e && $e > ($out[$x] ?? 0)) $out[$x] = $e;
@@ -323,7 +323,7 @@ function route_workouts_summary(int $uid, string $m) {
     $recs = [];
     $before = [];
     foreach (q_all('SELECT s.exercise_id, s.weight_kg, s.reps, s.duration_s, s.height_cm, s.distance_m FROM workout_sets s JOIN workouts w ON w.id = s.workout_id
-        WHERE w.user_id = ? AND s.warmup = 0 AND (w.date < ? OR (w.date = ? AND w.id < ?))', [$uid, $w['date'], $w['date'], $id]) as $r) {
+        WHERE w.user_id = ? AND s.warmup = 0 AND s.round_no IS NULL AND (w.date < ? OR (w.date = ? AND w.id < ?))', [$uid, $w['date'], $w['date'], $id]) as $r) {
         $x = (int) $r['exercise_id'];
         $e = e1rm_kg($r['weight_kg'] === null ? null : (float) $r['weight_kg'], $r['reps'] === null ? null : (int) $r['reps']);
         $before[$x]['e1rm'] = max($before[$x]['e1rm'] ?? 0, $e ?? 0);
@@ -333,7 +333,7 @@ function route_workouts_summary(int $uid, string $m) {
         $before[$x]['any'] = true;
     }
     foreach ($w['sets'] as $st) {
-        if ($st['warmup']) continue;
+        if ($st['warmup'] || !empty($st['round_no'])) continue;
         $x = (int) $st['exercise_id'];
         if (empty($before[$x]['any'])) continue;
         $e = e1rm_kg($st['weight_kg'] === null ? null : (float) $st['weight_kg'], $st['reps'] === null ? null : (int) $st['reps']);
@@ -420,7 +420,8 @@ function route_training_analytics(int $uid, string $m) {
     // Next steps: exercises ready to move up (top of the rep range on every working set last time), and stalls.
     $recent = workouts_with_sets($uid, date('Y-m-d', strtotime("$today -56 days")), $today);
     $byEx = [];
-    foreach ($recent as $w) foreach ($w['sets'] as $x) if (!$x['warmup']) $byEx[(int) $x['exercise_id']][$w['id']][] = $x;
+    // Circuit rounds don't drive rep-range progressions: they're as many reps as you can in a set time.
+    foreach ($recent as $w) foreach ($w['sets'] as $x) if (!$x['warmup'] && empty($x['round_no'])) $byEx[(int) $x['exercise_id']][$w['id']][] = $x;
     $imperial = ($s['units'] ?? 'imperial') === 'imperial';
     $ready = []; $stalled = [];
     $loops = array_values(array_filter($s['bands'], fn($b) => $b['kind'] === 'loop'));

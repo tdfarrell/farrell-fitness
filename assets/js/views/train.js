@@ -11,6 +11,7 @@ import { CATEGORIES, MEASURES, LOAD_TYPES, LOAD_NAME, EQUIPMENT_ALL, EQUIPMENT_C
   rowToSet, rowFilled, setToRow, setText, bands as myBands, heightUnit } from '../exmodel.js';
 import { openRoundTimer } from './roundtimer.js';
 import { roundPhases, emomPhases, amrapPhases, forTimePhases } from '../rounds.js';
+import { circuitSheet, circuitCard, entryPanel, rowsFor, timingText, loadFor, gearText, savedCircuit, renderCircuitHistory, dropCircuitInfo, circuitLine, circuitMoveCard, equipFilter, byEquip } from './circuit.js';
 
 const ACTIVE_KEY = 'ff_active_workout_v1';
 const histCache = new Map();
@@ -46,6 +47,7 @@ export async function render(root, params) {
   if (a === 'new') { const q = new URLSearchParams(location.hash.split('?')[1] || ''); return startWorkout(root, q.get('routine'), { noWarm: q.has('nowarm'), cooldown: q.get('cooldown') }); }
   if (a === 'active') return renderActive(root);
   if (a === 'exercise' && b) return renderExercise(root, +b);
+  if (a === 'circuit' && b) return renderCircuitHistory(root, b);
   if (a && /^\d+$/.test(a)) return renderSaved(root, +a);
   if (a === 'strength') return renderList(root);
   return (await import('./trainhome.js')).render(root);
@@ -75,7 +77,7 @@ async function renderList(root) {
         h('section', { class: 'card grow-2', 'aria-label': 'Routines' },
           h('div', { class: 'card-head' }, h('h2', null, 'Routines'), h('button', { class: 'btn sm ghost', onclick: () => editRoutine(null, exs, () => renderList(root)) }, 'New routine')),
           routinesRes.routines.length ? h('div', { class: 'list' }, routinesRes.routines.map(r => h('div', { class: 'list-row' },
-            h('div', { class: 'main' }, h('span', { class: 'title' }, r.name), h('span', { class: 'small muted' }, r.exercise_ids.map(id => exName[id]).filter(Boolean).join(', '))),
+            h('div', { class: 'main' }, h('span', { class: 'title' }, r.name), h('span', { class: 'small muted' }, [...r.exercise_ids.map(id => exName[id]).filter(Boolean), ...(r.blocks || []).map(c => `${c.name || 'Circuit'} (circuit)`)].join(', '))),
             h('button', { class: 'btn sm ghost', 'aria-label': `Edit ${r.name}`, onclick: () => editRoutine(r, exs, () => renderList(root)) }, 'Edit'),
             h('a', { class: 'btn sm', href: `#/train/new?routine=${r.id}` }, 'Start'))))
             : h('p', { class: 'note' }, 'Save the exercises you repeat as a routine to start them in one tap.')),
@@ -244,6 +246,8 @@ function editRoutine(r, exs, onDone) {
     sets: (r?.plan?.[i]?.sets || []).map(s => ({ w: s.weight_kg == null ? '' : liftDisplay(s.weight_kg), r: s.reps == null ? '' : String(s.reps), t: fmtHold(s.duration_s), warmup: !!s.warmup })),
   }));
   const timed = (it) => isTimed(byId[it.id]);
+  // Circuits planned in the routine, before or after its exercises.
+  const circuits = (r?.blocks || []).map(c => ({ ...c, first: (c.at ?? 1) === 0 && (r?.exercise_ids || []).length > 0 }));
   openSheet({
     title: r ? 'Edit routine' : 'New routine',
     tall: true,
@@ -318,18 +322,33 @@ function editRoutine(r, exs, onDone) {
       }));
       makeSortable(list, { onChange: (keys) => { const next = keys.map(k => items[+k]); items.splice(0, items.length, ...next); draw(); } });
       draw();
+      const circList = h('div', { class: 'stack', style: { gap: '10px' } });
+      const drawCircuits = () => circList.replaceChildren(...circuits.map((c, i) => h('section', { class: 'ritem', 'aria-label': `Circuit ${c.name}` },
+        h('div', { class: 'ritem-head' },
+          h('span', { class: 'circ-badge', 'aria-hidden': 'true' }, icon('timer', 16)),
+          h('button', { class: 'ritem-toggle', onclick: () => circuitSheet({ block: c, pick: pickExercise, onSave: (nc) => { circuits[i] = { ...nc, first: c.first }; drawCircuits(); }, onRemove: () => { circuits.splice(i, 1); drawCircuits(); } }) },
+            h('span', { class: 'title' }, c.name || 'Circuit'),
+            h('span', { class: 'small muted' }, `${timingText(c)} · ${(c.items || []).length} move${(c.items || []).length === 1 ? '' : 's'} · ${gearText(c.equipment, c.load_kg)}`)),
+          h('button', { class: 'icon-btn', 'aria-label': `Remove ${c.name || 'circuit'}`, onclick: () => { circuits.splice(i, 1); drawCircuits(); } }, icon('close', 18))),
+        items.length ? h('label', { class: 'check-row small' }, h('span', null, 'Do it before the exercises'),
+          h('input', { type: 'checkbox', role: 'switch', class: 'switch', checked: !!c.first, onchange: (e) => { c.first = e.target.checked; } })) : null)));
+      drawCircuits();
       sheet.body.append(
         h('label', { class: 'field', for: 'rt-name' }, 'Name', nameIn),
         h('p', { class: 'note small' }, 'Tap an exercise to plan its sets and warm-ups. Drag the handle to change the order.'),
         list,
         h('button', { class: 'btn block', onclick: () => pickExercise((ex) => { items.push({ id: ex.id, open: false, sets: [] }); draw(); }) }, 'Add exercise'),
+        circList,
+        h('button', { class: 'btn block', onclick: () => circuitSheet({ pick: pickExercise, onSave: (c) => { circuits.push({ ...c, first: false }); drawCircuits(); } }) }, icon('timer', 18), 'Add a timed circuit'),
         h('button', { class: 'btn primary block', onclick: async () => {
           if (!nameIn.value.trim()) { toast('Name the routine', 'error'); return; }
+          if (!items.length && !circuits.length) { toast('Add an exercise or a circuit', 'error'); return; }
           const kgOf = (v) => (v === '' || v == null ? null : fromDisplayW(String(v).replace(',', '.')));
           const plan = items.some(it => it.sets.length) ? items.map(it => ({ sets: timed(it)
             ? it.sets.filter(s => parseHold(s.t) || s.w !== '').map(s => ({ duration_s: parseHold(s.t), weight_kg: kgOf(s.w), reps: null, warmup: false }))
             : it.sets.filter(s => s.w !== '' || s.r !== '').map(s => ({ weight_kg: kgOf(s.w), reps: s.r === '' ? null : parseInt(s.r, 10), warmup: s.warmup })) })) : null;
-          await post('routines/save', { id: r?.id, name: nameIn.value, exercise_ids: items.map(it => it.id), plan });
+          const blocks = circuits.map(({ first, grid, totals, timer, done, id, ...c }) => ({ ...c, at: first ? 0 : items.length }));
+          await post('routines/save', { id: r?.id, name: nameIn.value, exercise_ids: items.map(it => it.id), plan, blocks });
           sheet.close(); toast('Routine saved'); onDone?.();
         } }, 'Save routine'),
         r ? h('button', { class: 'btn block danger', onclick: async () => {
@@ -456,7 +475,17 @@ async function startWorkout(root, routineId, { noWarm = false, cooldown = null }
     }
     return entryFor(def, plan[i].map(s => blankSet({ weight: kg(s), reps: s.reps == null ? '' : String(s.reps), warmup: !!s.warmup })));
   }));
-  writeActive({ name, date: todayISO(), started_at: Date.now(), exercises: entries, cooldown_id: cooldown ? +cooldown : null });
+  const blocks = [];
+  if (routineId) {
+    const r = (await get('routines')).routines.find(x => x.id === +routineId);
+    const letters = (i) => (i < 26 ? String.fromCharCode(65 + i) : String.fromCharCode(64 + Math.floor(i / 26)) + String.fromCharCode(65 + (i % 26)));
+    [...(r?.blocks || [])].sort((a, b) => (b.at ?? 0) - (a.at ?? 0)).forEach((c, k) => {
+      const id = letters(k);
+      blocks.push({ ...c, id, items: (c.items || []).filter(it => byId[it.exercise_id]).map(it => ({ ...it, name: byId[it.exercise_id].name })) });
+      entries.splice(Math.min(entries.length, c.at ?? entries.length), 0, { type: 'block', block: id, sets: [] });
+    });
+  }
+  writeActive({ name, date: todayISO(), started_at: Date.now(), exercises: entries, blocks, cooldown_id: cooldown ? +cooldown : null });
   location.hash = '#/train/active';
 }
 
@@ -1059,8 +1088,10 @@ function renderActive(root) {
     const phases = () => b.format === 'emom' ? emomPhases({ minutes: b.minutes, every: b.every_s || 60 })
       : b.format === 'amrap' ? amrapPhases({ cap: b.cap_s }) : b.format === 'fortime' ? forTimePhases({ cap: b.cap_s || null })
       : roundPhases({ rounds: b.rounds, work: b.work_s, rest: b.rest_s || 0 });
-    const startTimer = () => openRoundTimer({ title: items.map(i => i.name).join(' + ') || fmtName, subtitle: title.split(', ').slice(1).join(', '), kind: timerKind === 'intervals' ? 'rounds' : timerKind,
+    const startTimer = () => openRoundTimer({ title: b.track ? (b.name || 'Circuit') : items.map(i => i.name).join(' + ') || fmtName,
+      subtitle: b.track ? `${gearText(b.equipment, b.load_kg)} · ${timingText(b)}` : title.split(', ').slice(1).join(', '), kind: timerKind === 'intervals' ? 'rounds' : timerKind,
       phases: phases(), saved: b.timer || null, onChange: (t) => { b.timer = t; save(); },
+      entry: b.track ? (round, close) => entryPanel({ b, round, save, workoutId: w.id || null, onClose: close }) : null,
       onFinish: (r) => {
         b.timer = null;
         if (b.format === 'emom') b.hit = Array.from({ length: b.minutes }, (_, i) => (b.hit?.[i] ?? true) && i < r.rounds);
@@ -1069,6 +1100,8 @@ function renderActive(root) {
         if (['intervals', 'rounds'].includes(b.format)) b.result_rounds = r.rounds;
         b.done = true; save(); drawCards();
       } });
+    if (b.track) return circuitCard({ b, label, save, redraw: drawCards, startTimer, onMenu: () => exerciseMenu(xi), workoutId: w.id || null,
+      timerLabel: b.timer ? 'Back to the timer' : b.done ? 'Run the timer again' : 'Start the timer' });
     const stepper = (k, labelText) => h('div', { class: 'kv', style: { alignItems: 'center' } }, h('span', { style: { fontWeight: 600 } }, labelText),
       h('span', { style: { display: 'flex', alignItems: 'center', gap: '6px' } },
         h('button', { class: 'icon-btn bordered', 'aria-label': `Fewer ${labelText.toLowerCase()}`, onclick: () => { b[k] = Math.max(0, (b[k] || 0) - 1); save(); drawCards(); } }, icon('minus')),
@@ -1169,6 +1202,12 @@ function renderActive(root) {
           save(); sheet.close(); drawCards();
         };
         const draw = () => box.replaceChildren(
+          h('button', { class: 'btn soft block', onclick: () => { sheet.close(); circuitSheet({ pick: pickExercise, onSave: (c) => {
+            const id = nextBlockId();
+            w.blocks.push({ ...c, id });
+            w.exercises.push({ type: 'block', block: id, sets: [] });
+            save(); drawCards();
+          } }); } }, icon('timer', 18), 'Timed circuit with reps per round'),
           h('div', { class: 'load-cards', role: 'radiogroup', 'aria-label': 'Block format' }, FORMATS.map(([k, n, d]) => h('button', { type: 'button', role: 'radio', class: 'load-card', 'aria-checked': String(fmt === k),
             onclick: () => { fmt = k; if (k === 'circuit') cfg.rest_s = 120; if (k === 'superset') cfg.rest_s = 90; draw(); } },
             h('span', { class: 'lc-ring', 'aria-hidden': 'true' }), h('span', { class: 'main' }, h('span', { class: 'title' }, n), h('span', { class: 'tiny muted' }, d))))),
@@ -1189,7 +1228,16 @@ function renderActive(root) {
   const exerciseMenu = (xi) => {
     const ex = w.exercises[xi];
     if (ex.type === 'block') {
-      const sh = openSheet({ title: 'Block options', body: h('div', { class: 'stack' },
+      const blk = blockOf(ex.block);
+      const sh = openSheet({ title: blk?.track ? (blk.name || 'Circuit') : 'Block options', body: h('div', { class: 'stack' },
+        blk?.track ? h('button', { class: 'btn block', onclick: () => { sh.close(); circuitSheet({ block: blk, pick: pickExercise, title: 'Edit circuit', onSave: (c) => {
+          const keep = { id: blk.id, grid: blk.grid, totals: blk.totals, timer: blk.timer, done: blk.done };
+          const old = blk.items || [];
+          // Keep each move's numbers when moves are reordered, added or removed.
+          keep.grid = (blk.grid || []).map(row => c.items.map(it => { const i = old.findIndex(o => o.exercise_id === it.exercise_id); return i < 0 ? '' : row?.[i] ?? ''; }));
+          Object.keys(blk).forEach(k => delete blk[k]); Object.assign(blk, c, keep); save(); drawCards();
+        } }); } }, 'Edit circuit') : null,
+        blk?.cid ? h('a', { class: 'btn block', href: `#/train/circuit/${blk.cid}`, onclick: () => sh.close() }, 'Circuit history') : null,
         w.exercises.length > 1 ? h('button', { class: 'btn block', onclick: () => { sh.close(); reorderSheet(); } }, 'Reorder') : null,
         h('button', { class: 'btn block danger', onclick: () => { w.exercises.splice(xi, 1); w.blocks = w.blocks.filter(b => b.id !== ex.block); save(); sh.close(); drawCards(); } }, 'Remove block')) });
       return;
@@ -1262,6 +1310,19 @@ function renderActive(root) {
       const b = blockOf(entry.block);
       if (!b) continue;
       const items = b.items || [];
+      if (b.track) {
+        if (b.track !== 'per_move') continue;
+        const rows = rowsFor(b);
+        for (let r = 0; r < rows; r++) items.forEach((it, i) => {
+          const raw = b.grid?.[r]?.[i];
+          const v = raw === '' || raw == null ? null : it.unit === 's' ? parseHold(String(raw)) : parseFloat(String(raw).replace(',', '.'));
+          if (v == null || !Number.isFinite(v) || v <= 0) return;
+          const o = { reps: null, kcal: null, distance_m: null, duration_s: null };
+          if (it.unit === 'cal') o.kcal = v; else if (it.unit === 'm') o.distance_m = v; else if (it.unit === 's') o.duration_s = v; else o.reps = Math.round(v);
+          sets.push({ exercise_id: it.exercise_id, position: sets.length, weight_kg: loadFor(b, it), warmup: false, rpe: null, block: b.id, round_no: r + 1, equipment: b.equipment || null, ...o });
+        });
+        continue;
+      }
       const unitSet = (it, mult = 1) => {
         const v = (+it.target || 0) * mult;
         const o = { reps: null, kcal: null, distance_m: null, duration_s: null };
@@ -1279,13 +1340,17 @@ function renderActive(root) {
   };
   const blocksOut = () => w.blocks.filter(b => w.exercises.some(e => e.block === b.id)).map(b => ({ label: b.id, format: b.format, rounds: b.rounds, rest_s: b.rest_s, work_s: b.work_s,
     minutes: b.minutes, every_s: b.every_s, cap_s: b.cap_s, target: (b.items || []).map(i => `${i.target || ''} ${i.unit || ''}`.trim()).join(', ') || null,
-    result_rounds: b.result_rounds, result_reps: b.result_reps, result_s: b.result_s, hit: b.hit?.map(x => x === true) || null, name: (b.items || []).map(i => i.name).join(' + ') || null }));
+    result_rounds: b.track ? [...Array(rowsFor(b)).keys()].filter(r => (b.track === 'total' ? b.totals?.[r] : (b.grid?.[r] || []).join('')) ).length : b.result_rounds,
+    result_reps: b.result_reps, result_s: b.result_s, hit: b.hit?.map(x => x === true) || null, name: b.name || (b.items || []).map(i => i.name).join(' + ') || null,
+    ...(b.track ? { cid: b.cid, track: b.track, equipment: b.equipment || null, load_kg: b.load_kg ?? null, same_load: b.same_load !== false,
+      items: (b.items || []).map(i => ({ exercise_id: i.exercise_id, name: i.name, unit: i.unit || 'reps', load_kg: i.load_kg ?? null })),
+      round_totals: b.track === 'total' ? (b.totals || []).map(v => (v === '' || v == null ? null : parseInt(v, 10))) : null } : {}) }));
   const save_ = async (effort) => {
     const sets = collectSets();
     try {
       const r = await post('workouts/save', { id: w.id, date: w.date, name: w.name, notes: w.notes || null, duration_min: w.duration_min || minutes(), effort: effort || null,
         started_at: w.id ? (w.orig_started_at ?? null) : Math.round(w.started_at / 1000), sets, blocks: blocksOut() });
-      dropHold(); writeActive(null); histCache.clear(); stopRest();
+      dropHold(); writeActive(null); histCache.clear(); dropCircuitInfo(); stopRest();
       toast(r.queued ? 'Workout saved offline. It will sync when you reconnect.' : 'Workout saved');
       const after = r.queued ? '#/train' : `#/train/${r.workout.id}`;
       // A cool-down attached to the routine (or the scheduled session) comes next.
@@ -1350,8 +1415,11 @@ async function renderSaved(root, id) {
   const [{ workout: w }, exList, sum] = await Promise.all([get('workouts/get', { id }), exercises(), get('workouts/summary', { id }).catch(() => null)]);
   const defs = Object.fromEntries(exList.map(e => [e.id, e]));
   const blockFmt = Object.fromEntries((w.blocks || []).map(b => [b.label, b]));
+  const tracked = (w.blocks || []).filter(b => b.track);
+  const inCircuit = (s) => s.round_no && blockFmt[s.block]?.track;
   const groups = [];
   w.sets.forEach(s => {
+    if (inCircuit(s)) return;
     let g = groups[groups.length - 1];
     if (!g || g.exercise_id !== s.exercise_id || g.block !== (s.block || null)) { g = { exercise_id: s.exercise_id, name: s.exercise, block: s.block || null, sets: [] }; groups.push(g); }
     g.sets.push(s);
@@ -1369,7 +1437,29 @@ async function renderSaved(root, id) {
             if (g.block) e.block = g.block;
             return e;
           }),
-          blocks: (w.blocks || []).map(b => ({ ...b, id: b.label })) });
+          blocks: (w.blocks || []).map(b => {
+            const nb = { ...b, id: b.label };
+            if (b.track) {
+              // Rebuild the rounds grid from the saved sets.
+              const items = b.items || [];
+              const mine = w.sets.filter(s => s.block === b.label && s.round_no);
+              const n = Math.max(0, ...mine.map(s => s.round_no), (b.round_totals || []).length);
+              const val = (s, it) => (it.unit === 's' ? s.duration_s : it.unit === 'cal' ? s.kcal : it.unit === 'm' ? s.distance_m : s.reps);
+              nb.grid = Array.from({ length: n }, (_, r) => items.map(it => { const s = mine.find(x => x.round_no === r + 1 && x.exercise_id === it.exercise_id); return s && val(s, it) != null ? String(val(s, it)) : ''; }));
+              nb.totals = (b.round_totals || []).map(v => (v == null ? '' : String(v)));
+              if (b.format === 'amrap' || b.format === 'fortime') nb.rounds = Math.max(b.rounds || 1, n);
+              nb.done = true;
+            }
+            return nb;
+          }) });
+        // Circuits come back as their blocks, where they were in the workout.
+        const act = readActive();
+        tracked.forEach(b => {
+          const pos = w.sets.find(s => s.block === b.label && s.round_no)?.position ?? Infinity;
+          const at = groups.filter(g => (g.sets[0]?.position ?? 0) < pos).length;
+          act.exercises.splice(Math.min(at, act.exercises.length), 0, { type: 'block', block: b.label, sets: [] });
+        });
+        writeActive(act);
         location.hash = '#/train/active';
       } }, 'Edit'),
       h('button', { class: 'btn sm ghost danger', onclick: async () => {
@@ -1383,7 +1473,8 @@ async function renderSaved(root, id) {
         w.effort ? h('div', { class: 'stat' }, h('span', { class: 'num' }, `${w.effort}/10`), h('span', { class: 'label' }, 'session effort')) : null,
         h('div', { class: 'stat' }, h('span', { class: 'num' }, fmt0(toDisplayW(w.volume_kg))), h('span', { class: 'label' }, `${wUnit()} volume`)),
         h('div', { class: 'stat' }, h('span', { class: 'num' }, groups.length), h('span', { class: 'label' }, 'exercises'))),
-      ...(w.blocks || []).filter(b => !['straight', 'superset', 'circuit'].includes(b.format)).map(b => h('section', { class: 'card', 'aria-label': `Block ${b.label}` },
+      ...tracked.map(b => savedCircuit(b, w.sets)),
+      ...(w.blocks || []).filter(b => !b.track && !['straight', 'superset', 'circuit'].includes(b.format)).map(b => h('section', { class: 'card', 'aria-label': `Block ${b.label}` },
         h('div', { class: 'card-head' }, h('h2', { style: { font: '600 18px var(--body)' } }, `${b.name || 'Block'}, ${{ emom: 'EMOM', amrap: 'AMRAP', intervals: 'intervals', rounds: 'rounds', fortime: 'for time' }[b.format]}`),
           h('span', { class: 'small muted' }, b.format === 'emom' ? `${(b.hit || []).filter(Boolean).length} of ${b.minutes} minutes hit` : b.format === 'amrap' ? `${b.result_rounds || 0} rounds${b.result_reps ? ` + ${b.result_reps} reps` : ''} in ${fmtHold(b.cap_s)}`
             : b.format === 'fortime' ? (b.result_s ? `Done in ${fmtHold(b.result_s)}` : 'Not finished') : `${b.result_rounds || 0} of ${b.rounds} rounds`)),
@@ -1404,37 +1495,56 @@ async function renderSaved(root, id) {
 
 /* ---------- exercise history ---------- */
 
+const equipPick = new Map(); // exercise id -> equipment filter on its history
 async function renderExercise(root, id) {
   root.replaceChildren(loading());
   histCache.delete(id);
-  const [hist, exs] = await Promise.all([history(id), exercises()]);
+  const [allHist, exs] = await Promise.all([history(id), exercises()]);
+  const hist = byEquip(allHist, equipPick.get(id) || null);
+  const eqChips = equipFilter(allHist, equipPick.get(id) || null, (k) => { equipPick.set(id, k); renderExercise(root, id); });
   const ex = exs.find(e => e.id === id) || { name: 'Exercise' };
-  if (ex.id && cardType(ex) === 'generic') return renderGenericExercise(root, ex, hist);
-  if (isTimed(ex) || hist.some(x => x.sets.some(s => s.duration_s != null))) return renderTimedExercise(root, ex, hist);
-  const sessions = [...hist].reverse();
-  const best = sessions.map(s => Math.max(0, ...s.sets.filter(x => !x.warmup).map(x => e1rm(x.weight_kg, x.reps) || 0)) || null);
+  const extra = [circuitMoveCard(hist, ex)].filter(Boolean);
+  // The equipment chips go under the title, whichever layout this exercise uses.
+  const chipsUnderTitle = () => { if (eqChips) root.firstElementChild?.after(h('div', { style: { margin: '-4px 0 12px' } }, eqChips)); };
+  if (ex.id && cardType(ex) === 'generic') { renderGenericExercise(root, ex, hist, extra); chipsUnderTitle(); return; }
+  if (isTimed(ex) || hist.some(x => x.sets.some(s => s.duration_s != null && !s.round_no))) { renderTimedExercise(root, ex, hist, extra); chipsUnderTitle(); return; }
+  // The estimated max uses straight sets only; circuit rounds have their own card.
+  const sessions = [...hist].reverse().filter(s => s.sets.some(x => !x.warmup && !x.round_no));
+  const best = sessions.map(s => Math.max(0, ...s.sets.filter(x => !x.warmup && !x.round_no).map(x => e1rm(x.weight_kg, x.reps) || 0)) || null);
   root.replaceChildren(
     pageHead([ex.muscle, ex.equipment].filter(Boolean).join(', ') || 'Exercise', ex.name, [
       h('button', { class: 'btn sm ghost', onclick: () => editExercise(ex, () => { exercisesCache = null; location.hash = '#/train'; }) }, 'Edit')]),
-    h('div', { class: 'row' },
-      h('section', { class: 'card grow-3', 'aria-label': 'Estimated one-rep max' },
+    h('div', { class: 'stack' }, h('div', { class: 'row' },
+      // A move only ever done in circuits has no straight sets to estimate a max from.
+      !sessions.length && extra.length ? null : h('section', { class: 'card grow-3', 'aria-label': 'Estimated one-rep max' },
         h('h2', null, 'Estimated 1-rep max'),
         sessions.length > 1
           ? chart({ n: sessions.length, w: 640, h: 220, lines: [{ values: best.map(toDisplayW), color: 'var(--primary)', endDot: true }], dots: [{ values: best.map(toDisplayW), color: 'var(--primary)' }],
               xLabels: dateTicks(sessions.map(s => s.date), Math.min(4, sessions.length)), yFormat: fmt0, label: `Estimated one-rep max for ${ex.name} by session` })
           : h('p', { class: 'note' }, 'Log this exercise in two or more sessions to see a trend.'),
-        h('p', { class: 'note small' }, 'Estimated from your best working set each session (Epley formula).')),
+        h('p', { class: 'note small' }, 'Estimated from your best straight working set each session (Epley formula).')),
       h('section', { class: 'card grow-2', 'aria-label': 'Sessions' },
         h('h2', null, 'Sessions'),
-        hist.length ? h('div', { class: 'list' }, hist.slice(0, 30).map(s => h('a', { class: 'list-row', href: `#/train/${s.workout_id}`, style: { textDecoration: 'none', color: 'inherit' } },
-          h('div', { class: 'main' }, h('span', { class: 'title' }, relDay(s.date)),
-            h('span', { class: 'small muted' }, s.sets.filter(x => !x.warmup).map(x => `${liftDisplay(x.weight_kg) || 'BW'}x${x.reps ?? '-'}`).join(', '))))))
-          : h('p', { class: 'note' }, 'Not logged yet.'))));
+        hist.length ? h('div', { class: 'list' }, hist.slice(0, 30).map(s => sessionRow(s, s.sets.filter(x => !x.warmup && !x.round_no).map(x => `${liftDisplay(x.weight_kg) || 'BW'}x${x.reps ?? '-'}`).join(', '))))
+          : h('p', { class: 'note' }, 'Not logged yet.'))),
+    ...extra));
+  chipsUnderTitle();
+}
+
+/** One session in a move's history: straight sets, circuit rounds, or both, tagged. */
+function sessionRow(x, straightText) {
+  const circ = circuitLine(x);
+  return h('a', { class: 'list-row', href: `#/train/${x.workout_id}`, style: { textDecoration: 'none', color: 'inherit' } },
+    h('div', { class: 'main' },
+      h('span', { class: 'title' }, `${relDay(x.date)}${x.workout ? ` · ${x.workout}` : ''}`),
+      straightText ? h('span', { class: 'small muted' }, straightText) : null,
+      circ ? h('span', { class: 'small muted' }, circ) : null),
+    h('span', { class: 'tag ' + (circ ? 'kcal' : 'primary') }, circ ? 'Circuit' : 'Sets'));
 }
 
 /** History for an exercise held for time: longest hold, best session, time held lately, heaviest added weight. */
-function renderTimedExercise(root, ex, hist) {
-  const work = (x) => x.sets.filter(s => !s.warmup && s.duration_s);
+function renderTimedExercise(root, ex, hist, extra = []) {
+  const work = (x) => x.sets.filter(s => !s.warmup && s.duration_s && !s.round_no);
   const sessions = [...hist].reverse().filter(x => work(x).length);
   const longest = sessions.map(x => Math.max(...work(x).map(s => s.duration_s)));
   const weighted = sessions.map(x => work(x).some(s => s.weight_kg));
@@ -1467,17 +1577,15 @@ function renderTimedExercise(root, ex, hist) {
             : h('p', { class: 'note' }, 'Log this exercise in two or more sessions to see a trend.')),
         h('section', { class: 'card grow-2', 'aria-label': 'Sessions' },
           h('h2', null, 'Sessions'),
-          hist.length ? h('div', { class: 'list' }, hist.slice(0, 30).map(x => h('a', { class: 'list-row', href: `#/train/${x.workout_id}`, style: { textDecoration: 'none', color: 'inherit' } },
-            h('div', { class: 'main' }, h('span', { class: 'title' }, relDay(x.date)),
-              h('span', { class: 'small muted' }, work(x).map(s => `${s.side ? `${s.side} ` : ''}${holdText(s)}`).join(' · '))),
-            h('span', { class: 'small muted' }, `${fmtHold(total(x))} total`))))
-            : h('p', { class: 'note' }, 'Not logged yet.')))));
+          hist.length ? h('div', { class: 'list' }, hist.slice(0, 30).map(x => sessionRow(x, work(x).map(s => `${s.side ? `${s.side} ` : ''}${holdText(s)}`).join(' · '))))
+            : h('p', { class: 'note' }, 'Not logged yet.'))),
+      ...extra));
 }
 
 /** History for any other exercise: the best of its main measure each session, and every session's sets. */
-function renderGenericExercise(root, ex, hist) {
+function renderGenericExercise(root, ex, hist, extra = []) {
   const m = measuresOf(ex), load = loadOf(ex);
-  const work = (x) => x.sets.filter(s => !s.warmup);
+  const work = (x) => x.sets.filter(s => !s.warmup && !s.round_no);
   // What "better" means for this exercise, per set.
   const score = (s) => {
     if (m.includes('rounds')) return s.rounds;
@@ -1507,9 +1615,9 @@ function renderGenericExercise(root, ex, hist) {
           : h('p', { class: 'note' }, load === 'band' ? 'Each step up is a heavier band. Your sessions are listed here.' : 'Log this exercise in two or more sessions to see a trend.')),
       h('section', { class: 'card grow-2', 'aria-label': 'Sessions' },
         h('h2', null, 'Sessions'),
-        hist.length ? h('div', { class: 'list' }, hist.slice(0, 30).map(x => h('a', { class: 'list-row', href: `#/train/${x.workout_id}`, style: { textDecoration: 'none', color: 'inherit' } },
-          h('div', { class: 'main' }, h('span', { class: 'title' }, relDay(x.date)), h('span', { class: 'small muted' }, work(x).map(s => setText(ex, s)).join(' · '))))))
-          : h('p', { class: 'note' }, 'Not logged yet.'))));
+        hist.length ? h('div', { class: 'list' }, hist.slice(0, 30).map(x => sessionRow(x, work(x).map(s => setText(ex, s)).join(' · '))))
+          : h('p', { class: 'note' }, 'Not logged yet.'))),
+    ...extra.map(e => h('div', { style: { marginTop: '12px' } }, e)));
 }
 const toHeightNum = (cm) => (imperial() ? cm / 2.54 : cm);
 function bandScore(band, reps) {

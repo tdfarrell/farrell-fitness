@@ -13,7 +13,7 @@ let filter = 'All';
 export function recordValue(v) {
   switch (v.kind) {
     case 'kg': return `${liftDisplay(v.v)} ${wUnit()}${v.per_hand ? ' each' : ''}`;
-    case 'reps': return `${v.v} rep${v.v === 1 ? '' : 's'}${v.added_kg ? ` at +${liftDisplay(v.added_kg)} ${wUnit()}` : ''}`;
+    case 'reps': return `${v.v} rep${v.v === 1 ? '' : 's'}${v.added_kg ? ` at +${liftDisplay(v.added_kg)} ${wUnit()}` : ''}${v.kg ? ` at ${liftDisplay(v.kg)} ${wUnit()}` : ''}${v.equipment ? `, ${v.equipment.toLowerCase()}` : ''}`;
     case 'band': return v.v;
     case 'time': return `${fmtHold(v.v)}${v.kg ? ` at ${liftDisplay(v.kg)} ${wUnit()}` : ''}`;
     case 'height': return `${toHeight(v.v)} ${heightUnit()}`;

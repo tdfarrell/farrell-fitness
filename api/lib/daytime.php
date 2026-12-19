@@ -53,7 +53,7 @@ function weight_near(array $weights, string $date): ?float {
  * compared with that lift's usual (the median of its previous 8 weeks), averaged over the session.
  */
 function sessions_with_performance(int $uid, string $from, string $to): array {
-    $rows = q_all('SELECT w.id, w.date, w.name, w.duration_min, w.effort, w.started_at, w.created_at, s.exercise_id, s.reps, s.weight_kg, s.warmup, e.kind, e.name AS ex, e.equipment
+    $rows = q_all('SELECT w.id, w.date, w.name, w.duration_min, w.effort, w.started_at, w.created_at, s.exercise_id, s.reps, s.weight_kg, s.warmup, s.round_no, e.kind, e.name AS ex, e.equipment
         FROM workouts w LEFT JOIN workout_sets s ON s.workout_id = w.id LEFT JOIN exercises e ON e.id = s.exercise_id
         WHERE w.user_id = ? AND w.date <= ? ORDER BY w.date, w.id', [$uid, $to]);
     $ws = []; $history = [];
@@ -65,7 +65,7 @@ function sessions_with_performance(int $uid, string $from, string $to): array {
             $ws[$id] = ['id' => $id, 'date' => $r['date'], 'name' => $r['name'], 'effort' => $r['effort'] === null ? null : (int) $r['effort'],
                 'duration_min' => $dur, 'start' => $start, 'end' => $start + $dur * 60, 'top' => []];
         }
-        if ($r['exercise_id'] === null || $r['warmup'] || !kind_in_volume($r['kind'])) continue;
+        if ($r['exercise_id'] === null || $r['warmup'] || !empty($r['round_no']) || !kind_in_volume($r['kind'])) continue;
         $e = e1rm_kg($r['weight_kg'] === null ? null : (float) $r['weight_kg'], $r['reps'] === null ? null : (int) $r['reps']);
         if ($e === null) continue;
         $x = (int) $r['exercise_id'];

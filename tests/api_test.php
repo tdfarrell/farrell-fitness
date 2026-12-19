@@ -748,6 +748,57 @@ check($st === 200 && abs((float) q_val("SELECT weight_kg FROM weights WHERE user
 check($st === 200 && $r['settings']['step_floor'] === 9000 && $r['settings']['max_hr'] === 230 && $r['settings']['health']['rhr'] === false && $r['settings']['health']['steps'] === true, 'step floor rounds to 500, max heart rate clamped, health switches saved');
 api('settings', ['step_floor' => null, 'health' => ['rhr' => true]]);
 
+/* Circuits: each move's reps in every round saved as sets, one weight and the equipment, history across sessions */
+[, $ex1] = api('exercises/save', ['name' => 'Circuit halo', 'muscle' => 'Shoulders', 'equipment' => 'Kettlebell', 'category' => 'Strength', 'load_type' => 'external', 'measures' => ['reps']]);
+[, $ex2] = api('exercises/save', ['name' => 'Circuit curl', 'muscle' => 'Biceps', 'equipment' => 'Kettlebell', 'category' => 'Strength', 'load_type' => 'external', 'measures' => ['reps']]);
+$h1 = $ex1['exercise']['id']; $c1 = $ex2['exercise']['id'];
+[$st, $rt] = api('routines/save', ['name' => 'Upper Body Circuit', 'exercise_ids' => [], 'blocks' => [['format' => 'intervals', 'name' => 'Upper Body Circuit', 'rounds' => 3, 'work_s' => 60, 'rest_s' => 15,
+    'track' => 'per_move', 'equipment' => 'Kettlebell', 'load_kg' => 15.88, 'same_load' => true, 'items' => [['exercise_id' => $h1, 'name' => 'Circuit halo'], ['exercise_id' => $c1, 'name' => 'Circuit curl']]],
+    ['format' => 'nonsense', 'items' => [['exercise_id' => $h1]]]]]);
+$cb = $rt['routine']['blocks'][0] ?? [];
+check($st === 200 && count($rt['routine']['blocks']) === 1 && preg_match('/^[a-f0-9]{12}$/', $cb['cid'] ?? '') && $cb['equipment'] === 'Kettlebell' && $cb['load_kg'] == 15.88 && count($cb['items']) === 2,
+    'a routine saves its circuit with a stable id, one weight, equipment and moves');
+[, $rt2] = api('routines/save', ['id' => $rt['routine']['id'], 'name' => 'Upper Body Circuit', 'exercise_ids' => [], 'blocks' => [$cb]]);
+check(($rt2['routine']['blocks'][0]['cid'] ?? '') === $cb['cid'], "re-saving keeps the circuit's id, so its history stays together");
+$cid = $cb['cid'];
+$circSets = function (array $grid, float $kg, string $equip) use ($h1, $c1) {
+    $out = [];
+    foreach ($grid as $r => [$a, $b]) {
+        $out[] = ['exercise_id' => $h1, 'reps' => $a, 'weight_kg' => $kg, 'block' => 'A', 'round_no' => $r + 1, 'equipment' => $equip];
+        $out[] = ['exercise_id' => $c1, 'reps' => $b, 'weight_kg' => $kg, 'block' => 'A', 'round_no' => $r + 1, 'equipment' => $equip];
+    }
+    return $out;
+};
+$blk = fn() => [['label' => 'A', 'format' => 'intervals', 'rounds' => 3, 'work_s' => 60, 'rest_s' => 15, 'cid' => $cid, 'name' => 'Upper Body Circuit', 'track' => 'per_move',
+    'equipment' => 'Kettlebell', 'load_kg' => 15.88, 'items' => [['exercise_id' => $h1, 'name' => 'Circuit halo', 'unit' => 'reps'], ['exercise_id' => $c1, 'name' => 'Circuit curl', 'unit' => 'reps']]]];
+[$st, $w1] = api('workouts/save', ['date' => date('Y-m-d', strtotime('-2 days')), 'name' => 'Upper Body Circuit', 'sets' => $circSets([[11, 12], [10, 11], [10, 10]], 15.88, 'Kettlebell'), 'blocks' => $blk()]);
+[$st2, $w2] = api('workouts/save', ['date' => $yday, 'name' => 'Upper Body Circuit', 'sets' => array_merge($circSets([[12, 13], [12, 12], [11, 11]], 15.88, 'Kettlebell'),
+    [['exercise_id' => $c1, 'reps' => 5, 'weight_kg' => 30, 'block' => null, 'equipment' => 'Nonsense gear']]), 'blocks' => $blk()]);
+$saved = $w2['workout'];
+$roundSet = array_values(array_filter($saved['sets'], fn($x) => $x['round_no'] === 2 && $x['exercise_id'] === $h1))[0] ?? null;
+$straight = array_values(array_filter($saved['sets'], fn($x) => $x['round_no'] === null))[0] ?? null;
+check($st === 200 && $st2 === 200 && $roundSet && $roundSet['reps'] === 12 && $roundSet['equipment'] === 'Kettlebell' && $roundSet['block'] === 'A'
+    && $straight && $straight['equipment'] === null && ($saved['blocks'][0]['cid'] ?? '') === $cid && count($saved['blocks'][0]['items'] ?? []) === 2,
+    'circuit rounds save as sets with their round and equipment; unknown equipment is dropped');
+check($saved['volume_kg'] > 15.88 * 70, 'circuit rounds count toward volume');
+[$st, $ch] = api('circuits/history', null, ['cid' => $cid]);
+$s0 = $ch['sessions'][0] ?? [];
+check($st === 200 && count($ch['sessions']) === 2 && $s0['date'] === $yday && $s0['grid'] == [[12, 13], [12, 12], [11, 11]] && $s0['round_totals'] == [25, 24, 22] && $s0['total'] == 71
+    && $ch['sessions'][1]['total'] == 64 && $s0['equipment'] === 'Kettlebell' && $s0['load_kg'] == 15.88, 'circuit history rebuilds each session\'s rounds grid and totals, newest first');
+check(count($ch['bests']) === 1 && $ch['bests'][0]['total'] == 71 && $ch['bests'][0]['sessions'] === 2, 'best total per equipment and weight');
+[, $bad] = api('circuits/history', null, ['cid' => "x' OR 1=1"]);
+check($bad['sessions'] === [], 'a malformed circuit id finds nothing');
+[, $stats] = api('training/stats');
+$curl = array_values(array_filter($stats['exercises'] ?? $stats['lifts'] ?? [], fn($x) => ($x['exercise_id'] ?? 0) === $c1))[0] ?? null;
+check($curl && abs(($curl['best_e1rm_kg'] ?? 0) - 30 * (1 + 5 / 30)) < 0.01, "estimated max comes from the straight set, not the circuit rounds");
+[, $recs] = api('training/records');
+$cr = array_values(array_filter($recs['records'], fn($r) => $r['filter'] === 'Circuits' && $r['exercise_id'] === $c1))[0] ?? null;
+check($cr && $cr['value']['v'] === 13 && $cr['value']['kg'] == 15.88 && $cr['value']['equipment'] === 'Kettlebell' && in_array('Circuits', $recs['filters'], true),
+    'records: most reps in a circuit round, with weight and equipment');
+[, $hh] = api('exercises/history', null, ['id' => $h1]);
+check(($hh['history'][0]['circuit']['cid'] ?? '') === $cid && $hh['history'][0]['sets'][0]['round_no'] === 1 && $hh['history'][0]['sets'][0]['equipment'] === 'Kettlebell',
+    "a move's history shows its circuit rounds, with the circuit and equipment");
+
 /* Fixing or deleting a body measurement entry */
 api('measurements/save_many', ['date' => $yday, 'values' => ['waist' => 90.5, 'neck' => 40]]);
 $wid = (int) q_val("SELECT id FROM measurements WHERE user_id = 1 AND kind = 'waist' AND date = ?", [$yday]);

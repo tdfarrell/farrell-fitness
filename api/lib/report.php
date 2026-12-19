@@ -26,11 +26,12 @@ function training_totals(int $uid, string $from, string $to): array {
 /** New strength and cardio records set between $from and $to (each beats everything before $from). */
 function records_between(int $uid, string $from, string $to): array {
     $out = [];
-    $rows = q_all('SELECT w.date, s.exercise_id, e.name, s.reps, s.weight_kg, s.duration_s FROM workout_sets s JOIN workouts w ON w.id = s.workout_id
+    $rows = q_all('SELECT w.date, s.exercise_id, e.name, s.reps, s.weight_kg, s.duration_s, s.round_no FROM workout_sets s JOIN workouts w ON w.id = s.workout_id
         JOIN exercises e ON e.id = s.exercise_id WHERE w.user_id = ? AND s.warmup = 0 AND w.date <= ? ORDER BY w.date', [$uid, $to]);
     $before = []; $during = [];
     $holdBefore = []; $holdDuring = [];
     foreach ($rows as $r) {
+        if (!empty($r['round_no'])) continue; // circuit rounds aren't max-strength sets
         if ($r['duration_s'] !== null && (int) $r['duration_s'] > 0) {
             // Timed sets: a longer hold than ever before is a record.
             $id = (int) $r['exercise_id']; $sec = (int) $r['duration_s'];

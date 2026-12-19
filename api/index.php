@@ -23,6 +23,7 @@ require __DIR__ . '/lib/sync.php';
 require __DIR__ . '/lib/applehealth.php';
 require __DIR__ . '/lib/daytime.php';
 require __DIR__ . '/lib/records.php';
+require __DIR__ . '/lib/circuits.php';
 require __DIR__ . '/lib/output.php';
 require __DIR__ . '/lib/report.php';
 require __DIR__ . '/lib/nutrition.php';
@@ -402,16 +403,21 @@ function route_exercises_delete(int $uid, string $m) {
 
 function route_exercises_history(int $uid, string $m) {
     $id = (int) req_num('id');
-    $rows = q_all('SELECT w.id AS workout_id, w.date, s.reps, s.weight_kg, s.rpe, s.warmup, s.position, s.duration_s, s.side, s.distance_m, s.kcal, s.height_cm, s.band, s.level, s.rounds
+    $rows = q_all('SELECT w.id AS workout_id, w.date, w.name AS workout, w.blocks, s.reps, s.weight_kg, s.rpe, s.warmup, s.position, s.duration_s, s.side, s.distance_m, s.kcal, s.height_cm, s.band, s.level, s.rounds,
+            s.round_no, s.equipment, s.block
         FROM workout_sets s JOIN workouts w ON w.id = s.workout_id
         WHERE w.user_id = ? AND s.exercise_id = ? ORDER BY w.date DESC, w.id DESC, s.position LIMIT 400', [$uid, $id]);
     $out = [];
     foreach ($rows as $r) {
         $k = $r['workout_id'];
-        $out[$k] ??= ['workout_id' => (int) $k, 'date' => $r['date'], 'sets' => []];
+        if (!isset($out[$k])) {
+            $circ = null;
+            foreach (json_decode((string) ($r['blocks'] ?? ''), true) ?: [] as $b) if (($b['label'] ?? null) === $r['block'] && !empty($b['track'])) $circ = ['label' => $b['label'], 'cid' => $b['cid'] ?? null, 'name' => $b['name'] ?? null, 'format' => $b['format'] ?? null, 'work_s' => $b['work_s'] ?? null];
+            $out[$k] = ['workout_id' => (int) $k, 'date' => $r['date'], 'workout' => $r['workout'], 'circuit' => $circ, 'sets' => []];
+        }
         $out[$k]['sets'][] = ['reps' => $r['reps'] === null ? null : (int) $r['reps'], 'weight_kg' => $r['weight_kg'] === null ? null : (float) $r['weight_kg'],
             'rpe' => $r['rpe'] === null ? null : (float) $r['rpe'], 'warmup' => (bool) $r['warmup'],
-            'duration_s' => $r['duration_s'] === null ? null : (int) $r['duration_s'], 'side' => $r['side'] ?: null] + set_extras_out($r);
+            'duration_s' => $r['duration_s'] === null ? null : (int) $r['duration_s'], 'side' => $r['side'] ?: null, 'block' => $r['block'] ?: null] + set_extras_out($r);
     }
     return ['history' => array_values($out)];
 }
@@ -445,14 +451,41 @@ function workout_out(array $w, bool $withSets = true): array {
 function set_extras_out(array $s): array {
     $f = fn($k) => isset($s[$k]) && $s[$k] !== null ? (float) $s[$k] : null;
     return ['distance_m' => $f('distance_m'), 'kcal' => $f('kcal'), 'height_cm' => $f('height_cm'), 'band' => ($s['band'] ?? null) ?: null,
-        'level' => $f('level'), 'rounds' => isset($s['rounds']) && $s['rounds'] !== null ? (int) $s['rounds'] : null];
+        'level' => $f('level'), 'rounds' => isset($s['rounds']) && $s['rounds'] !== null ? (int) $s['rounds'] : null,
+        'round_no' => isset($s['round_no']) && $s['round_no'] !== null ? (int) $s['round_no'] : null, 'equipment' => ($s['equipment'] ?? null) ?: null];
 }
 function set_extras_in(array $s): array {
     $n = fn($k, $lo, $hi) => isset($s[$k]) && is_numeric($s[$k]) && $s[$k] >= $lo ? round(min($hi, (float) $s[$k]), 2) : null;
     return ['distance_m' => $n('distance_m', 0.1, 1000000), 'kcal' => $n('kcal', 0.1, 10000), 'height_cm' => $n('height_cm', 1, 400),
         'band' => isset($s['band']) && is_string($s['band']) && trim($s['band']) !== '' ? mb_substr(trim($s['band']), 0, 40) : null,
         'level' => $n('level', 0, 1000), 'rounds' => ($r = $n('rounds', 1, 1000)) === null ? null : (int) $r,
-        'block' => isset($s['block']) && preg_match('/^[A-Z]{1,2}$/', (string) $s['block']) ? $s['block'] : null];
+        'block' => isset($s['block']) && preg_match('/^[A-Z]{1,2}$/', (string) $s['block']) ? $s['block'] : null,
+        'round_no' => isset($s['round_no']) && is_numeric($s['round_no']) && $s['round_no'] >= 1 ? (int) min(500, $s['round_no']) : null,
+        'equipment' => isset($s['equipment']) && in_array($s['equipment'], EQUIPMENT_ALL, true) ? $s['equipment'] : null];
+}
+
+/**
+ * A tracked circuit's own settings, shared by workout blocks and routines: a stable id across sessions,
+ * its name, what each round records (reps per move, a round total, or nothing), one weight and the
+ * equipment, and its moves with any per-move weight. Round totals are kept for the round-total mode.
+ */
+function clean_circuit($b): array {
+    $kg = fn($v) => is_numeric($v) && $v >= 0 ? round(min(1000, (float) $v), 2) : null;
+    $items = [];
+    foreach (array_slice(is_array($b['items'] ?? null) ? $b['items'] : [], 0, 20) as $it) {
+        if (!is_array($it) || !(int) ($it['exercise_id'] ?? 0)) continue;
+        $items[] = array_filter(['exercise_id' => (int) $it['exercise_id'], 'name' => mb_substr((string) ($it['name'] ?? ''), 0, 80),
+            'unit' => in_array($it['unit'] ?? 'reps', ['reps', 'cal', 'm', 's'], true) ? ($it['unit'] ?? 'reps') : 'reps',
+            'target' => isset($it['target']) && $it['target'] !== '' ? mb_substr((string) $it['target'], 0, 20) : null, 'load_kg' => $kg($it['load_kg'] ?? null)], fn($v) => $v !== null);
+    }
+    $totals = isset($b['round_totals']) && is_array($b['round_totals']) ? array_values(array_map(fn($x) => is_numeric($x) && $x >= 0 ? (int) min(100000, $x) : null, array_slice($b['round_totals'], 0, 500))) : null;
+    return array_filter([
+        'cid' => isset($b['cid']) && preg_match('/^[A-Za-z0-9-]{4,40}$/', (string) $b['cid']) ? $b['cid'] : null,
+        'track' => in_array($b['track'] ?? null, ['per_move', 'total'], true) ? $b['track'] : null,
+        'equipment' => isset($b['equipment']) && in_array($b['equipment'], EQUIPMENT_ALL, true) ? $b['equipment'] : null,
+        'load_kg' => $kg($b['load_kg'] ?? null), 'same_load' => isset($b['same_load']) ? (bool) $b['same_load'] : null,
+        'items' => $items ?: null, 'round_totals' => $totals ?: null,
+    ], fn($v) => $v !== null);
 }
 
 /** Workout blocks: supersets, circuits and timed formats, with their settings and result. */
@@ -467,9 +500,26 @@ function clean_blocks($blocks): ?string {
             'cap_s' => $n('cap_s', 7200), 'target' => isset($b['target']) ? mb_substr((string) $b['target'], 0, 40) : null,
             'result_rounds' => $n('result_rounds', 1000), 'result_reps' => $n('result_reps', 10000), 'result_s' => $n('result_s', 36000),
             'hit' => isset($b['hit']) && is_array($b['hit']) ? array_values(array_map(fn($x) => (bool) $x, array_slice($b['hit'], 0, 180))) : null,
-            'name' => isset($b['name']) ? mb_substr((string) $b['name'], 0, 60) : null], fn($v) => $v !== null);
+            'name' => isset($b['name']) ? mb_substr((string) $b['name'], 0, 60) : null], fn($v) => $v !== null) + clean_circuit($b);
     }
     return $out ? json_encode($out) : null;
+}
+
+/** Circuits planned in a routine: timed formats with their moves, placed before exercise number `at`. */
+function clean_routine_blocks($blocks): ?array {
+    if (!is_array($blocks) || !$blocks) return null;
+    $out = [];
+    foreach (array_slice($blocks, 0, 12) as $b) {
+        if (!is_array($b) || !in_array($b['format'] ?? '', ['intervals', 'rounds', 'emom', 'amrap', 'fortime'], true)) continue;
+        $n = fn($k, $hi) => isset($b[$k]) && is_numeric($b[$k]) && $b[$k] >= 0 ? (int) min($hi, round((float) $b[$k])) : null;
+        $c = clean_circuit($b);
+        if (empty($c['items'])) continue;
+        $out[] = array_filter(['format' => $b['format'], 'name' => isset($b['name']) ? mb_substr(trim((string) $b['name']), 0, 60) : null,
+            'rounds' => $n('rounds', 100), 'work_s' => $n('work_s', 3600), 'rest_s' => $n('rest_s', 3600), 'minutes' => $n('minutes', 180),
+            'every_s' => $n('every_s', 600), 'cap_s' => $n('cap_s', 7200), 'at' => $n('at', 100) ?? 0], fn($v) => $v !== null)
+            + ['cid' => $c['cid'] ?? bin2hex(random_bytes(6))] + $c;
+    }
+    return $out ?: null;
 }
 
 function route_workouts(int $uid, string $m) {
@@ -553,7 +603,8 @@ function route_routines(int $uid, string $m) {
 function routine_out(array $r): array {
     $ids = json_decode($r['exercise_ids'], true) ?: [];
     $plan = json_decode($r['plan'] ?? 'null', true);
-    return ['id' => (int) $r['id'], 'name' => $r['name'], 'exercise_ids' => $ids, 'plan' => is_array($plan) && count($plan) === count($ids) ? $plan : null];
+    return ['id' => (int) $r['id'], 'name' => $r['name'], 'exercise_ids' => $ids, 'plan' => is_array($plan) && count($plan) === count($ids) ? $plan : null,
+        'blocks' => !empty($r['blocks']) ? (json_decode($r['blocks'], true) ?: []) : []];
 }
 
 /** Planned sets for each exercise in a routine, in the same order: [{sets: [{weight_kg, reps, warmup, duration_s?}]}]. */
@@ -577,7 +628,8 @@ function clean_plan($plan, int $n): ?array {
 function route_routines_save(int $uid, string $m) {
     $ids = array_values(array_map('intval', (array) param('exercise_ids', [])));
     $plan = clean_plan(param('plan'), count($ids));
-    $data = ['name' => req_str('name', 120), 'exercise_ids' => json_encode($ids), 'plan' => $plan === null ? null : json_encode($plan)];
+    $blocks = clean_routine_blocks(param('blocks'));
+    $data = ['name' => req_str('name', 120), 'exercise_ids' => json_encode($ids), 'plan' => $plan === null ? null : json_encode($plan), 'blocks' => $blocks === null ? null : json_encode($blocks)];
     if ($id = (int) param('id', 0)) db_update('routines', $data, ['id' => $id, 'user_id' => $uid]);
     else $id = db_insert('routines', $data + ['user_id' => $uid]);
     return ['routine' => routine_out(['id' => $id] + $data)];

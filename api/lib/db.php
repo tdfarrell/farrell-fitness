@@ -530,7 +530,7 @@ function schema_sql(string $driver): array {
 }
 
 // Bump when the schema changes. Existing databases are brought up to date on the next request.
-const SCHEMA_VERSION = 12;
+const SCHEMA_VERSION = 13;
 
 /** Columns added after the first release: [table, column, type]. */
 function added_columns(): array {
@@ -598,6 +598,11 @@ function added_columns(): array {
         // Version 11: how much of a food is ultra-processed (NOVA group 4 from Open Food Facts = 1, groups
         // 1 to 3 = 0, a recipe = the calorie-weighted share of its ingredients, unknown = null).
         ['foods', 'upf', 'DOUBLE'],
+        // Version 13: circuits. A set's round within a timed block, the equipment it was done with, and
+        // circuits saved in routines.
+        ['workout_sets', 'round_no', 'INT'],
+        ['workout_sets', 'equipment', 'VARCHAR(40)'],
+        ['routines', 'blocks', 'TEXT'],
         ['diary_entries', 'upf', 'DOUBLE'],
     ];
 }
@@ -702,7 +707,7 @@ const SET_MEASURES = ['reps', 'time', 'distance', 'calories', 'height', 'rounds'
 /** How the load on a set is given: weight, your bodyweight, bodyweight plus a vest, assistance taken off, a band, or a machine's pin number. */
 const LOAD_TYPES = ['external', 'bodyweight', 'bw_plus', 'assisted', 'band', 'machine', 'none'];
 const EQUIPMENT_ALL = ['Barbell', 'Dumbbell', 'Kettlebell', 'EZ bar', 'Trap bar', 'Smith machine', 'Machine', 'Cable', 'Resistance band', 'Mini band',
-    'Suspension trainer', 'Pull-up bar', 'Dip station', 'Rings', 'Weight vest', 'Dip belt', 'Bench', 'Plyo box', 'Medicine ball', 'Slam ball', 'Sandbag',
+    'Suspension trainer', 'Pull-up bar', 'Dip station', 'Rings', 'Weight vest', 'Dip belt', 'Bench', 'Plyo box', 'Medicine ball', 'Slam ball', 'Sandbag', 'Weight plate',
     'Sled', 'Battle ropes', 'Jump rope', 'Agility ladder', 'Cones', 'Hurdles', 'Heavy bag', 'Landmine', 'Bodyweight', 'Foam roller', 'Other'];
 const EXERCISE_SIDES = ['both', 'each', 'alternating'];
 const EXERCISE_COLS = 'id, name, muscle, equipment, kind, measure, hold_s, per_side, category, measures, load_type, bw_share, equip_list, secondary, sides, rep_lo, rep_hi';
