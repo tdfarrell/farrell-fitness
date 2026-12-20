@@ -91,9 +91,34 @@ export const monthName = (iso) => new Date(iso.slice(0, 8) + '15T12:00:00Z').toL
 
 /** The calorie and macro targets that applied on a given day (the check-in in force then). */
 export function targetsOn(date, { checkins, settings, current }) {
-  if (settings.program === 'manual') return { ...settings.manual_targets, fiber: fiberTarget(settings.manual_targets.kcal, settings) };
-  const c = (checkins || []).find(x => x.date <= date);
-  return c ? { kcal: c.kcal, protein: c.protein, carbs: c.carbs, fat: c.fat, fiber: fiberTarget(c.kcal, settings) } : current;
+  let t;
+  if (settings.program === 'manual') t = { ...settings.manual_targets, fiber: fiberTarget(settings.manual_targets.kcal, settings) };
+  else {
+    const c = (checkins || []).find(x => x.date <= date);
+    t = c ? { kcal: c.kcal, protein: c.protein, carbs: c.carbs, fat: c.fat, fiber: fiberTarget(c.kcal, settings) } : current;
+  }
+  return dayAdjusted(t, date, settings);
+}
+
+/* Lifting and rest day targets: the summary's lifting days are set once per load. */
+let liftDays = new Set();
+export function setLiftDays(list) { liftDays = new Set(list || []); }
+export const isLiftDay = (date) => liftDays.has(date);
+
+/**
+ * More calories (all as carbs) on lifting days and fewer on rest days, keeping the week's total the same.
+ * Weeks run Monday to Sunday. A week with no lifting days, or only lifting days, is left alone.
+ */
+export function dayAdjusted(t, date, settings) {
+  const dt = settings?.day_targets;
+  if (!t || !dt?.on || t.dayType) return t;
+  const ws = weekStart(date);
+  let n = 0;
+  for (let i = 0; i < 7; i++) if (liftDays.has(addDays(ws, i))) n++;
+  if (n === 0 || n === 7) return t;
+  const lift = liftDays.has(date);
+  const delta = lift ? dt.shift : -Math.round(dt.shift * n / (7 - n));
+  return { ...t, kcal: Math.round(t.kcal + delta), carbs: Math.max(30, Math.round(t.carbs + delta / 4)), dayType: lift ? 'lift' : 'rest', dayDelta: delta, baseKcal: t.kcal };
 }
 
 /** How a logged day compares with its target: 'on' within 10%, 'over', 'under', or status words. */

@@ -799,6 +799,37 @@ check($cr && $cr['value']['v'] === 13 && $cr['value']['kg'] == 15.88 && $cr['val
 check(($hh['history'][0]['circuit']['cid'] ?? '') === $cid && $hh['history'][0]['sets'][0]['round_no'] === 1 && $hh['history'][0]['sets'][0]['equipment'] === 'Kettlebell',
     "a move's history shows its circuit rounds, with the circuit and equipment");
 
+/* Release: undo, usual foods, meal summary, lifting days, training blocks */
+[, $add] = api('diary/add', ['date' => $today, 'meal' => 'Dinner', 'quick' => ['name' => 'Undo me', 'kcal' => 420, 'protein' => 30]]);
+[$st, $del] = api('diary/delete', ['id' => $add['entry']['id']]);
+check($st === 200 && ($del['deleted']['name'] ?? '') === 'Undo me' && !isset($del['deleted']['user_id']), 'deleting a diary entry returns it for Undo');
+[$st, $res] = api('diary/restore', ['entry' => $del['deleted'] + ['user_id' => 999]]);
+check($st === 200 && $res['entry']['name'] === 'Undo me' && (int) q_val('SELECT user_id FROM diary_entries WHERE id = ?', [$res['entry']['id']]) === 1
+    && (float) $res['entry']['kcal'] === 420.0, 'Undo puts the entry back, for you only');
+[, $ml] = api('diary/meals', null, ['date' => $yday]);
+check(($ml['meals']['Breakfast']['count'] ?? 0) >= 1 && is_array($ml['meals']['Breakfast']['names']), "the day's meals are summarised for Same as yesterday");
+[, $rec] = api('foods/mine', null, ['sort' => 'recent', 'meal' => 'Breakfast']);
+check(isset($rec['foods'][0]['meal_count']) && $rec['foods'][0]['meal_count'] >= ($rec['foods'][1]['meal_count'] ?? 0), 'recent foods sort by how often they are eaten at that meal');
+[, $sum] = api('summary', null, ['from' => $yday, 'to' => $today]);
+check(is_array($sum['lift_days']), 'the summary lists lifting days');
+[$st, $s2] = api('settings', ['day_targets' => ['on' => true, 'shift' => 9000]]);
+[, $sum] = api('summary', null, ['from' => $yday, 'to' => $today]);
+check($sum['settings']['day_targets']['on'] === true && $sum['settings']['day_targets']['shift'] === 600, 'lifting-day target shift is saved and capped');
+$rid = (int) q_val('SELECT id FROM routines WHERE user_id = 1 ORDER BY id DESC LIMIT 1');
+$mon = date('Y-m-d', strtotime('monday this week', strtotime($today . ' 12:00')));
+$start = date('Y-m-d', strtotime("$mon 12:00 -14 days"));
+[$st, $bl] = api('blocks/save', ['name' => 'Test block', 'start_date' => $start, 'weeks' => 5, 'deload' => 'last', 'deload_style' => 'both', 'add_pct' => 2.5, 'add_sets' => 1, 'routine_ids' => [$rid, 999999]]);
+check($st === 200 && $bl['active']['now']['week'] === 3 && $bl['active']['now']['phase'] === 'build' && abs($bl['active']['now']['weight_pct'] - 5.0) < 0.01
+    && $bl['active']['now']['extra_sets'] === 2 && $bl['active']['routine_ids'] === [$rid], 'a block knows its week, phase and progression; only your routines are kept');
+check(count($bl['active']['plan']) === 5 && $bl['active']['plan'][3]['phase'] === 'peak' && $bl['active']['plan'][4]['phase'] === 'deload'
+    && $bl['active']['plan'][4]['weight_pct'] == -10 && $bl['active']['plan'][4]['set_factor'] == 0.6, 'week 4 is the peak and week 5 the deload');
+[$st] = api('blocks/save', ['name' => 'Bad', 'start_date' => $today, 'weeks' => 30]);
+check($st === 400, 'a block over 12 weeks is refused');
+[, $bl] = api('blocks/deload_now', []);
+check($bl['active']['now']['phase'] === 'deload' && $bl['active']['now']['set_factor'] == 0.6, 'deload now switches the current week to a deload');
+[, $bl] = api('blocks/end', ['id' => $bl['active']['id']]);
+check($bl['active'] === null, 'ending a block stops it');
+
 /* Fixing or deleting a body measurement entry */
 api('measurements/save_many', ['date' => $yday, 'values' => ['waist' => 90.5, 'neck' => 40]]);
 $wid = (int) q_val("SELECT id FROM measurements WHERE user_id = 1 AND kind = 'waist' AND date = ?", [$yday]);

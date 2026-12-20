@@ -505,6 +505,63 @@ function schema_sql(string $driver): array {
             bpm INT NOT NULL,
             UNIQUE (user_id, ts)
         )",
+        "training_blocks (
+            id $pk,
+            user_id INT NOT NULL,
+            name VARCHAR(120) NOT NULL,
+            start_date VARCHAR(10) NOT NULL,
+            weeks INT NOT NULL,
+            deload VARCHAR(12) NOT NULL DEFAULT 'last',
+            deload_style VARCHAR(12) NOT NULL DEFAULT 'both',
+            add_pct DOUBLE NOT NULL DEFAULT 2.5,
+            add_sets INT NOT NULL DEFAULT 0,
+            max_sets INT NOT NULL DEFAULT 5,
+            early INT NOT NULL DEFAULT 1,
+            routine_ids TEXT,
+            deload_from VARCHAR(10),
+            ended_on VARCHAR(10),
+            created_at INT NOT NULL
+        )",
+        "goals (
+            id $pk,
+            user_id INT NOT NULL,
+            kind VARCHAR(12) NOT NULL,
+            metric VARCHAR(32) NOT NULL,
+            ref VARCHAR(80),
+            name VARCHAR(120) NOT NULL,
+            unit VARCHAR(16),
+            start_value DOUBLE,
+            target DOUBLE,
+            threshold DOUBLE,
+            per_week DOUBLE,
+            start_date VARCHAR(10) NOT NULL,
+            end_date VARCHAR(10),
+            counts INT NOT NULL DEFAULT 1,
+            show_today INT NOT NULL DEFAULT 1,
+            status VARCHAR(12) NOT NULL DEFAULT 'active',
+            finished_on VARCHAR(10),
+            sort INT NOT NULL DEFAULT 0,
+            created_at INT NOT NULL
+        )",
+        "game_weeks (
+            id $pk,
+            user_id INT NOT NULL,
+            week VARCHAR(10) NOT NULL,
+            met INT NOT NULL,
+            total INT NOT NULL,
+            needed INT NOT NULL,
+            detail TEXT,
+            UNIQUE (user_id, week)
+        )",
+        "milestones (
+            id $pk,
+            user_id INT NOT NULL,
+            mkey VARCHAR(64) NOT NULL,
+            date VARCHAR(10) NOT NULL,
+            detail TEXT,
+            seen INT NOT NULL DEFAULT 0,
+            UNIQUE (user_id, mkey)
+        )",
     ];
     $sql = array_map(fn($x) => "CREATE TABLE IF NOT EXISTS $x$tail", $t);
     $idx = [
@@ -522,6 +579,8 @@ function schema_sql(string $driver): array {
         'drinks_user_date' => 'drinks (user_id, date)',
         'stretch_sessions_user_date' => 'stretch_sessions (user_id, date)',
         'schedule_user' => 'workout_schedule (user_id)',
+        'goals_user' => 'goals (user_id)',
+        'blocks_user' => 'training_blocks (user_id)',
     ];
     foreach ($idx as $name => $on) {
         $sql[] = $driver === 'sqlite' ? "CREATE INDEX IF NOT EXISTS $name ON $on" : "CREATE INDEX $name ON $on";
@@ -530,7 +589,7 @@ function schema_sql(string $driver): array {
 }
 
 // Bump when the schema changes. Existing databases are brought up to date on the next request.
-const SCHEMA_VERSION = 13;
+const SCHEMA_VERSION = 14;
 
 /** Columns added after the first release: [table, column, type]. */
 function added_columns(): array {

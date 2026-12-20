@@ -2,6 +2,7 @@ import { h, icon, fmt0, fmt1, todayISO, shortDate, relDay, openSheet, toast, con
 import { get, post } from '../api.js';
 import { state, loadSummary, markStale } from '../store.js';
 import { addDays } from '../tdee.js';
+import { dayAdjusted } from '../stats.js';
 import { dateHead, dayLabel } from '../components.js';
 import { drinksCard } from './drinks.js';
 
@@ -16,10 +17,13 @@ export async function render(root, params) {
   if (params[0] === 'processing') return (await import('./processing.js')).render(root);
   const date = /^\d{4}-\d{2}-\d{2}$/.test(params[0] || '') ? params[0] : todayISO();
   await loadSummary();
-  const { targets, settings } = state;
+  const { settings } = state;
+  const targets = date === todayISO() ? state.targets : dayAdjusted(state.baseTargets || state.targets, date, settings);
   const meals = settings.meals;
-  const [data, drinks] = await Promise.all([get('diary', { date }),
-    settings.drinks?.show?.length ? get('drinks', { date }).catch(() => null) : null]);
+  const yday = addDays(date, -1);
+  const [data, drinks, prev] = await Promise.all([get('diary', { date }),
+    settings.drinks?.show?.length ? get('drinks', { date }).catch(() => null) : null,
+    get('diary/meals', { date: yday }).catch(() => ({ meals: {} }))]);
   const entries = data.entries;
   const sum = (list) => list.reduce((a, e) => ({ kcal: a.kcal + e.kcal, protein: a.protein + e.protein, carbs: a.carbs + e.carbs, fat: a.fat + e.fat, fiber: a.fiber + (e.fiber || 0) }), { kcal: 0, protein: 0, carbs: 0, fat: 0, fiber: 0 });
   const tot = sum(entries);
@@ -58,6 +62,11 @@ export async function render(root, params) {
           h('span', { class: 'small muted' }, list.length ? `${fmt0(m.kcal)} kcal` : ''),
           h('button', { class: 'icon-btn', 'aria-label': `More options for ${meal}`, onclick: () => openMealMenu(date, meal, list.length, refresh) }, icon('more')),
           h('button', { class: 'icon-btn', 'aria-label': `Add food to ${meal}`, style: { color: 'var(--primary)' }, onclick: () => openAddFood({ date, meal, onDone: refresh }) }, icon('plus')))),
+      !list.length && prev.meals[meal] ? h('button', { class: 'same-btn', onclick: async () => {
+        const r = await post('diary/copy', { from: yday, to: date, meal });
+        toast(`Copied ${r.copied} item${r.copied === 1 ? '' : 's'} from ${relDayLc(yday)}`); refresh();
+      } }, icon('copy', 18), h('span', { class: 'same-text' }, h('span', null, `Same as ${relDayLc(yday)}`),
+        h('span', { class: 'tiny muted' }, `${prev.meals[meal].names.join(', ')}${prev.meals[meal].count > prev.meals[meal].names.length ? '…' : ''} · ${fmt0(prev.meals[meal].kcal)} kcal`))) : null,
       list.length ? h('div', { class: 'list' }, list.map(e => h('button', { class: 'list-row', onclick: () => openEntry(e, meals, refresh) },
         h('div', { class: 'main' },
           h('span', { style: { fontSize: '15px' } }, e.name),
@@ -71,7 +80,10 @@ export async function render(root, params) {
     h('div', { class: 'stack' },
       foodSwitch('diary'),
       totalsCard,
-      h('div', { class: 'diary-tools' }, h('div', { class: 'row', style: { gap: '8px' } }, fillBtn, nutBtn), statusBtn),
+      targets.dayType ? h('p', { class: 'small muted', style: { margin: '-4px 4px 0' } }, targets.dayType === 'lift'
+        ? `Lifting day: +${fmt0(targets.dayDelta)} kcal as carbs.` : `Rest day: ${fmt0(targets.dayDelta)} kcal, so the week totals the same.`) : null,
+      h('div', { class: 'diary-tools' }, h('div', { class: 'row', style: { gap: '8px' } }, fillBtn, nutBtn,
+        h('button', { class: 'btn sm', onclick: () => openCopyDay(date, refresh) }, icon('copy', 16), 'Copy a day')), statusBtn),
       h('div', { class: 'diary-grid' }, mealCards),
       drinks ? drinksCard(date, drinks, { onRefresh: refresh }) : null));
 }
@@ -101,6 +113,23 @@ function openDayStatus(date, current, refresh) {
       } },
         h('div', { class: 'main' }, h('span', { class: 'title' }, label), h('span', { class: 'small muted' }, desc)),
         current === k ? h('span', { style: { color: 'var(--primary)' } }, icon('check', 20)) : null)))),
+  });
+}
+
+function openCopyDay(date, refresh) {
+  const opts = [[addDays(date, -1), `Yesterday, ${shortDate(addDays(date, -1))}`], [addDays(date, -7), `Same day last week, ${shortDate(addDays(date, -7))}`]];
+  const pick = h('input', { class: 'input', type: 'date', max: addDays(date, -1), 'aria-label': 'Pick a day' });
+  const go = async (from) => {
+    const r = await post('diary/copy', { from, to: date });
+    s.close(); toast(r.copied ? `Copied ${r.copied} item${r.copied > 1 ? 's' : ''}` : 'Nothing was logged that day');
+    if (r.copied) refresh();
+  };
+  const s = openSheet({
+    title: 'Copy a whole day',
+    body: h('div', { class: 'stack' },
+      h('p', { class: 'note' }, `Everything logged that day is added to ${shortDate(date)}, meal by meal.`),
+      ...opts.map(([d, l]) => h('button', { class: 'btn block', onclick: () => go(d) }, l)),
+      h('div', { style: { display: 'flex', gap: '8px' } }, pick, h('button', { class: 'btn', onclick: () => { if (pick.value) go(pick.value); } }, 'Copy'))),
   });
 }
 
@@ -269,7 +298,7 @@ export function openAddFood({ date, meal, onDone, target = null, scan = false })
             draw([...r.mine, ...r.results], r.error);
           } catch (e) { if (my === seq) draw([], e.message); }
         } else {
-          const q = tab === 'recipe' ? { kind: 'recipe' } : tab === 'mine' ? { kind: 'custom' } : { sort: 'recent' };
+          const q = tab === 'recipe' ? { kind: 'recipe' } : tab === 'mine' ? { kind: 'custom' } : { sort: 'recent', meal: target ? undefined : meal };
           const r = await get('foods/mine', q);
           if (my === seq) draw(r.foods.slice(0, 60));
         }
@@ -618,7 +647,8 @@ function openEntry(e, meals, refresh) {
     body: async (sheet) => {
       const mealSel = h('select', { class: 'input', id: 'en-meal' }, meals.map(m => h('option', { selected: m === e.meal }, m)));
       const del = h('button', { class: 'btn block danger', onclick: async () => {
-        await post('diary/delete', { id: e.id }); markStale(); sheet.close(); toast('Removed'); refresh();
+        const r = await post('diary/delete', { id: e.id }); markStale(); sheet.close(); refresh();
+        toast(`Removed ${e.name}, ${fmt0(e.kcal)} kcal`, '', r.deleted ? { label: 'Undo', run: async () => { await post('diary/restore', { entry: r.deleted }); markStale(); refresh(); } } : null);
       } }, 'Remove from log');
 
       if (e.food_id && e.grams) {

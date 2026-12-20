@@ -24,6 +24,8 @@ require __DIR__ . '/lib/applehealth.php';
 require __DIR__ . '/lib/daytime.php';
 require __DIR__ . '/lib/records.php';
 require __DIR__ . '/lib/circuits.php';
+require __DIR__ . '/lib/blocks.php';
+require __DIR__ . '/lib/game.php';
 require __DIR__ . '/lib/output.php';
 require __DIR__ . '/lib/report.php';
 require __DIR__ . '/lib/nutrition.php';
@@ -225,8 +227,43 @@ function route_diary_update(int $uid, string $m) {
 }
 
 function route_diary_delete(int $uid, string $m) {
+    $row = q_one('SELECT * FROM diary_entries WHERE id = ? AND user_id = ?', [(int) req_num('id'), $uid]);
     q('DELETE FROM diary_entries WHERE id = ? AND user_id = ?', [(int) req_num('id'), $uid]);
-    return ['ok' => true];
+    if ($row) unset($row['user_id']);
+    return ['ok' => true, 'deleted' => $row ?: null];
+}
+
+/** Puts back an entry removed with diary/delete (the Undo in the toast). Only known columns are taken. */
+function route_diary_restore(int $uid, string $m) {
+    $e = (array) param('entry', []);
+    $date = valid_date((string) ($e['date'] ?? ''));
+    $num = fn($k) => isset($e[$k]) && is_numeric($e[$k]) ? (float) $e[$k] : null;
+    $foodId = isset($e['food_id']) && is_numeric($e['food_id']) ? (int) $e['food_id'] : null;
+    if ($foodId && !q_one('SELECT id FROM foods WHERE id = ? AND (user_id = ? OR user_id IS NULL)', [$foodId, $uid])) $foodId = null;
+    $id = db_insert('diary_entries', [
+        'user_id' => $uid, 'date' => $date, 'meal' => mb_substr((string) ($e['meal'] ?? 'Snacks'), 0, 32), 'food_id' => $foodId,
+        'name' => mb_substr((string) ($e['name'] ?? 'Food'), 0, 255), 'brand' => isset($e['brand']) ? mb_substr((string) $e['brand'], 0, 255) : null,
+        'grams' => $num('grams'), 'quantity' => $num('quantity') ?? 1, 'portion_label' => isset($e['portion_label']) ? mb_substr((string) $e['portion_label'], 0, 120) : null,
+        'kcal' => max(0, $num('kcal') ?? 0), 'protein' => max(0, $num('protein') ?? 0), 'carbs' => max(0, $num('carbs') ?? 0), 'fat' => max(0, $num('fat') ?? 0),
+        'fiber' => $num('fiber'), 'micros' => isset($e['micros']) && is_string($e['micros']) ? mb_substr($e['micros'], 0, 20000) : null,
+        'upf' => $num('upf'), 'created_at' => isset($e['created_at']) && is_numeric($e['created_at']) ? (int) $e['created_at'] : time(),
+    ]);
+    return ['entry' => entry_out(q_one('SELECT * FROM diary_entries WHERE id = ?', [$id]))];
+}
+
+/** What each meal held on another day, for "Same as yesterday" buttons. */
+function route_diary_meals(int $uid, string $m) {
+    $date = valid_date((string) param('date', today()));
+    $out = [];
+    foreach (q_all('SELECT meal, name, kcal FROM diary_entries WHERE user_id = ? AND date = ? ORDER BY id', [$uid, $date]) as $r) {
+        $o = &$out[$r['meal']];
+        $o ??= ['count' => 0, 'kcal' => 0, 'names' => []];
+        $o['count']++; $o['kcal'] += (float) $r['kcal'];
+        if (count($o['names']) < 4) $o['names'][] = $r['name'];
+        unset($o);
+    }
+    foreach ($out as &$o) $o['kcal'] = round($o['kcal']); unset($o);
+    return ['date' => $date, 'meals' => $out];
 }
 
 function route_diary_copy(int $uid, string $m) {
@@ -281,6 +318,16 @@ function route_foods_mine(int $uid, string $m) {
     if ($kind === 'custom') $out = array_values(array_filter($out, fn($f) => $f['source'] === 'custom'));
     if ($kind === 'recipe') $out = array_values(array_filter($out, fn($f) => $f['source'] === 'recipe'));
     if (param('sort') === 'recent') $out = array_values(array_filter($out, fn($f) => $f['use_count'] > 0));
+    // Usual foods for a meal: how often each was logged at that meal in the last 90 days, most first.
+    $meal = param('meal');
+    if (param('sort') === 'recent' && is_string($meal) && $meal !== '') {
+        $counts = [];
+        foreach (q_all('SELECT food_id, COUNT(*) n FROM diary_entries WHERE user_id = ? AND meal = ? AND date >= ? AND food_id IS NOT NULL GROUP BY food_id',
+            [$uid, mb_substr($meal, 0, 32), date('Y-m-d', strtotime(today() . ' -90 days'))]) as $r) $counts[(int) $r['food_id']] = (int) $r['n'];
+        foreach ($out as &$f) $f['meal_count'] = $counts[$f['id']] ?? 0;
+        unset($f);
+        usort($out, fn($a, $b) => $b['meal_count'] <=> $a['meal_count']); // stable: ties keep most-recent-first
+    }
     return ['foods' => $out];
 }
 
@@ -674,7 +721,14 @@ function route_summary(int $uid, string $m) {
     }
 
     $first = q_val('SELECT MIN(date) FROM weights WHERE user_id = ?', [$uid]);
+    // Lifting days, for different targets on lifting and rest days: scheduled strength sessions, plus days a workout was logged.
+    $liftTo = date('Y-m-d', strtotime("$to 12:00 +21 days"));
+    $lift = [];
+    foreach (schedule_occurrences(schedule_rows($uid), $from, $liftTo) as $o) if ($o['kind'] === 'strength') $lift[$o['date']] = true;
+    foreach (q_all('SELECT DISTINCT date FROM workouts WHERE user_id = ? AND date BETWEEN ? AND ?', [$uid, $from, $to]) as $r) $lift[$r['date']] = true;
+    ksort($lift);
     return [
+        'lift_days' => array_keys($lift),
         'from' => $from, 'to' => $to,
         'days' => array_values($days),
         'first_weight_date' => $first,
@@ -797,5 +851,9 @@ function route_export(int $uid, string $m) {
         'stretch_routines' => $t('SELECT name, items, attach FROM stretch_routines WHERE user_id = ? ORDER BY position, id'),
         'stretch_sessions' => array_map('stretch_session_out', $t('SELECT * FROM stretch_sessions WHERE user_id = ? ORDER BY date')),
         'workout_schedule' => schedule_rows($uid),
+        'training_blocks' => $t('SELECT name, start_date, weeks, deload, deload_style, add_pct, add_sets, max_sets, routine_ids, deload_from, ended_on FROM training_blocks WHERE user_id = ? ORDER BY start_date'),
+        'goals_and_challenges' => $t('SELECT kind, metric, ref, name, unit, start_value, target, threshold, per_week, start_date, end_date, status, finished_on FROM goals WHERE user_id = ? ORDER BY id'),
+        'challenge_weeks' => $t('SELECT week, met, total, needed, detail FROM game_weeks WHERE user_id = ? ORDER BY week'),
+        'milestones' => $t('SELECT mkey, date, detail FROM milestones WHERE user_id = ? ORDER BY date'),
     ];
 }

@@ -392,5 +392,6 @@ function analyticsCard(a) {
       row('#/train/next', 'Next steps', `${a.next.ready.length} ready to move up, ${a.next.stalled.length} stalled`, null),
       tot ? row('#/train/endurance', 'Endurance', `${Math.round((E.easy / tot) * 100)}% easy, last 4 weeks`, null) : null,
       row('#/train/benchmark', 'Benchmark day', 'Grip, push-ups, plank, 5 km, box jump', null),
+      row('#/train/blocks', 'Training blocks', 'Planned progression with a deload week', null),
       row('#/train/records', 'Records', 'Every kind, from lifts to rounds', null)));
 }

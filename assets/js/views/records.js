@@ -1,7 +1,7 @@
 // Train > Records: the best of every kind, from lifts to bands, holds, sleds, jumps, rounds and runs.
 import { h, shortDate } from '../ui.js';
 import { get } from '../api.js';
-import { loadSummary, liftDisplay, wUnit } from '../store.js';
+import { loadSummary, liftDisplay, wUnit, trendKgOn } from '../store.js';
 import { pageHead, loading } from '../components.js';
 import { fmtHold } from '../hold.js';
 import { toHeight, heightUnit } from '../exmodel.js';
@@ -29,6 +29,14 @@ export function recordValue(v) {
   }
 }
 
+/** A strength record as a multiple of trend weight on the day it was set. */
+function ratioOf(r) {
+  if (r.value.ratio) return r.value.ratio;
+  if (r.value.kind !== 'kg' || r.value.per_hand) return null;
+  const bw = trendKgOn(r.date);
+  return bw ? r.value.v / bw : null;
+}
+
 export async function render(root) {
   root.replaceChildren(loading());
   await loadSummary();
@@ -45,7 +53,7 @@ export async function render(root) {
           shown.length ? h('div', { class: 'list' }, shown.map(r => h(r.exercise_id ? 'a' : 'div', { class: 'list-row record-row' + (r.exercise_id ? ' linkish' : ''), href: r.exercise_id ? `#/train/exercise/${r.exercise_id}` : null },
             h('div', { class: 'main' }, h('span', { class: 'title' }, r.name), h('span', { class: 'small muted' }, `${r.what}, ${shortDate(r.date).split(', ').slice(1).join(', ')}`)),
             h('span', { class: 'tag' }, r.tag),
-            h('span', { class: 'num rec-val' }, recordValue(r.value), r.value.ratio ? h('span', { class: 'tiny muted', style: { display: 'block', fontFamily: 'var(--body)', fontWeight: 500 } }, `${r.value.ratio.toFixed(2)}× bodyweight`) : null))))
+            h('span', { class: 'num rec-val' }, recordValue(r.value), ratioOf(r) ? h('span', { class: 'tiny muted', style: { display: 'block', fontFamily: 'var(--body)', fontWeight: 500 } }, `${ratioOf(r).toFixed(2)}× bodyweight`) : null))))
             : h('p', { class: 'note' }, 'Log workouts and cardio and your records show up here.'))));
   };
   draw();

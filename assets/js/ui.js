@@ -191,11 +191,13 @@ export function closeAllSheets() {
   document.body.style.overflow = '';
 }
 
-export function toast(msg, kind = '') {
+/** A short message at the bottom. Pass action ({ label, run }) for a button such as Undo; it then stays 8 seconds. */
+export function toast(msg, kind = '', action = null) {
   document.querySelectorAll('.toast').forEach(t => t.remove());
-  const t = h('div', { class: 'toast ' + kind, role: 'status', 'aria-live': 'polite' }, msg);
+  const t = h('div', { class: 'toast ' + kind + (action ? ' has-action' : ''), role: 'status', 'aria-live': 'polite' }, h('span', null, msg),
+    action ? h('button', { class: 'toast-action', type: 'button', onclick: async () => { t.remove(); await action.run(); } }, action.label) : null);
   document.body.append(t);
-  setTimeout(() => t.remove(), kind === 'error' ? 5000 : 2600);
+  setTimeout(() => t.remove(), action ? 8000 : kind === 'error' ? 5000 : 2600);
 }
 
 export function confirmSheet(title, message, actionLabel = 'Delete', cancelLabel = 'Cancel') {

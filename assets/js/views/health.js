@@ -25,6 +25,7 @@ export const LAB_PRESETS = [
 
 export async function render(root, params) {
   if (params[0] === 'labs') return renderLabs(root);
+  if (['bp', 'lab', 'doctor'].includes(params[0])) return (await import('./healthx.js')).render(root, params);
   if (params[0] === 'meds') return renderMeds(root);
   root.replaceChildren(loading());
   await loadSummary();
@@ -109,6 +110,8 @@ export async function render(root, params) {
 
   root.replaceChildren(
     pageHead(whoopOn() ? 'Vitals, sleep, meds and labs' : 'Vitals, meds and labs', 'Health', [
+      h('a', { class: 'btn sm', href: '#/health/bp' }, 'Blood pressure'),
+      h('a', { class: 'btn sm', href: '#/health/doctor' }, 'Doctor visit summary'),
       h('button', { class: 'btn sm', onclick: () => openGlucoseSheet({ onDone: refresh }) }, 'Blood sugar'),
       h('button', { class: 'btn sm', onclick: () => openMeasurementSheet(null, refresh) }, 'Add measurement')]),
     h('div', { class: 'stack' },
@@ -502,6 +505,7 @@ async function renderLabs(root) {
     h('div', { class: 'card-head' }, h('h2', null, 'Lab results'),
       h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } },
         panelSel ? h('label', { class: 'sr', for: 'lab-panel' }, 'Panel date') : null, panelSel,
+        labs.length ? h('a', { class: 'btn sm', href: '#/health/lab' }, 'Trends') : null,
         h('button', { class: 'btn sm', onclick: () => editPanel(null, labs, (d) => { panelDate = d; refresh(); }) }, 'Add results'))),
     rows.length ? h('div', { class: 'list' }, rows.map(l => labRow(l, labs, refresh)))
       : h('p', { class: 'note' }, 'Add results from a blood test to track them over time. Each result shows where it sits in its reference range.'),

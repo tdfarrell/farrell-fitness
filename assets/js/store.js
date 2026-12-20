@@ -3,6 +3,7 @@ import { get } from './api.js';
 import { computeModel, currentTargets, checkinStatus } from './tdee.js';
 import { todayISO } from './ui.js';
 import { resolvePhases, phaseOn, proposeTargets } from './phases.js';
+import { setLiftDays, dayAdjusted } from './stats.js';
 
 export const state = {
   user: null,
@@ -36,6 +37,9 @@ export async function loadSummary(force = false) {
   state.phase = phaseOn(state.phases, today);
   state.targets = currentTargets(state.model, s.settings, s.checkins, today);
   if (state.targets.source === 'estimate') state.targets = { ...proposeTargets(state.model, s.settings, s.checkins, today, state.phases), source: 'estimate' };
+  setLiftDays(s.lift_days);
+  state.baseTargets = state.targets;
+  state.targets = dayAdjusted(state.targets, today, s.settings);
   state.checkin = checkinStatus(s.checkins, s.settings, today);
   // A new phase starting makes a check-in due, so targets move with the plan.
   const ph = state.phase;
@@ -45,6 +49,14 @@ export async function loadSummary(force = false) {
   state.stale = false;
   applyTheme();
   return state;
+}
+
+/** Trend weight (kg) on or before a date, from the weight model. */
+export function trendKgOn(date) {
+  const ser = state.model?.series || [];
+  let t = null;
+  for (const x of ser) { if (x.date > date) break; if (x.trend != null) t = x.trend; }
+  return t;
 }
 
 export function applyTheme() {

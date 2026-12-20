@@ -1,6 +1,6 @@
 import { h, icon, fmt0, fmt1, todayISO, relDay, shortDate, openSheet, toast, confirmSheet, debounce, svgRing } from '../ui.js';
 import { get, post } from '../api.js';
-import { state, loadSummary, wUnit, liftDisplay, fromDisplayW, toDisplayW, imperial } from '../store.js';
+import { state, loadSummary, wUnit, liftDisplay, fromDisplayW, toDisplayW, imperial, trendKgOn } from '../store.js';
 import { pageHead, loading, foldCard } from '../components.js';
 import { chart, dateTicks } from '../charts.js';
 import { trainSwitch, renderCardio, renderCardioForm, renderProgress } from './cardio.js';
@@ -44,6 +44,7 @@ export async function render(root, params) {
   if (['output', 'load', 'muscles', 'next', 'endurance', 'benchmark'].includes(a)) return (await import('./analytics.js')).render(root, a);
   if (a === 'stretch') return (await import('./stretch.js')).render(root, params.slice(1));
   if (a === 'schedule') return (await import('./schedule.js')).render(root);
+  if (a === 'blocks') return (await import('./blocks.js')).render(root, params.slice(1));
   if (a === 'new') { const q = new URLSearchParams(location.hash.split('?')[1] || ''); return startWorkout(root, q.get('routine'), { noWarm: q.has('nowarm'), cooldown: q.get('cooldown') }); }
   if (a === 'active') return renderActive(root);
   if (a === 'exercise' && b) return renderExercise(root, +b);
@@ -460,10 +461,14 @@ async function startWorkout(root, routineId, { noWarm = false, cooldown = null }
   let name = 'Workout';
   let ids = [];
   let plan = [];
+  // A training block running for this routine adjusts its planned sets for the week.
+  let blockNow = null;
   if (routineId) {
     const r = (await get('routines')).routines.find(x => x.id === +routineId);
     if (r) { name = r.name; r.exercise_ids.forEach((id, i) => { if (byId[id]) { ids.push(id); plan.push(r.plan?.[i]?.sets || []); } }); }
+    try { const { active } = await get('blocks'); if (active && active.routine_ids.includes(+routineId)) blockNow = active.now; } catch {}
   }
+  const { applyBlock } = blockNow ? await import('./blocks.js') : { applyBlock: (x) => x };
   const entries = await Promise.all(ids.map(async (id, i) => {
     // Planned sets come in filled; otherwise as many as last time, filled from history as placeholders.
     const def = byId[id];
@@ -473,7 +478,7 @@ async function startWorkout(root, routineId, { noWarm = false, cooldown = null }
       const sets = plan[i].flatMap(s => { const base = { time: fmtHold(s.duration_s), weight: kg(s) }; return def.per_side ? [blankSet({ ...base, side: 'L' }), blankSet({ ...base, side: 'R' })] : [blankSet(base)]; });
       return entryFor(def, sets, plan[i].some(s => s.weight_kg) || wantsWeight(def, await history(id)));
     }
-    return entryFor(def, plan[i].map(s => blankSet({ weight: kg(s), reps: s.reps == null ? '' : String(s.reps), warmup: !!s.warmup })));
+    return entryFor(def, applyBlock(plan[i].map(s => blankSet({ weight: kg(s), reps: s.reps == null ? '' : String(s.reps), warmup: !!s.warmup })), blockNow));
   }));
   const blocks = [];
   if (routineId) {
@@ -486,6 +491,7 @@ async function startWorkout(root, routineId, { noWarm = false, cooldown = null }
     });
   }
   writeActive({ name, date: todayISO(), started_at: Date.now(), exercises: entries, blocks, cooldown_id: cooldown ? +cooldown : null });
+  if (blockNow) toast(`Block week ${blockNow.week} of ${blockNow.weeks}, ${blockNow.phase}: ${blockNow.phase === 'deload' ? 'lighter sets loaded' : blockNow.weight_pct ? `weights +${blockNow.weight_pct}%` : 'base weights'}`);
   location.hash = '#/train/active';
 }
 
@@ -1499,7 +1505,7 @@ const equipPick = new Map(); // exercise id -> equipment filter on its history
 async function renderExercise(root, id) {
   root.replaceChildren(loading());
   histCache.delete(id);
-  const [allHist, exs] = await Promise.all([history(id), exercises()]);
+  const [allHist, exs] = await Promise.all([history(id), exercises(), loadSummary()]);
   const hist = byEquip(allHist, equipPick.get(id) || null);
   const eqChips = equipFilter(allHist, equipPick.get(id) || null, (k) => { equipPick.set(id, k); renderExercise(root, id); });
   const ex = exs.find(e => e.id === id) || { name: 'Exercise' };
@@ -1516,19 +1522,45 @@ async function renderExercise(root, id) {
       h('button', { class: 'btn sm ghost', onclick: () => editExercise(ex, () => { exercisesCache = null; location.hash = '#/train'; }) }, 'Edit')]),
     h('div', { class: 'stack' }, h('div', { class: 'row' },
       // A move only ever done in circuits has no straight sets to estimate a max from.
-      !sessions.length && extra.length ? null : h('section', { class: 'card grow-3', 'aria-label': 'Estimated one-rep max' },
-        h('h2', null, 'Estimated 1-rep max'),
-        sessions.length > 1
-          ? chart({ n: sessions.length, w: 640, h: 220, lines: [{ values: best.map(toDisplayW), color: 'var(--primary)', endDot: true }], dots: [{ values: best.map(toDisplayW), color: 'var(--primary)' }],
-              xLabels: dateTicks(sessions.map(s => s.date), Math.min(4, sessions.length)), yFormat: fmt0, label: `Estimated one-rep max for ${ex.name} by session` })
-          : h('p', { class: 'note' }, 'Log this exercise in two or more sessions to see a trend.'),
-        h('p', { class: 'note small' }, 'Estimated from your best straight working set each session (Epley formula).')),
+      !sessions.length && extra.length ? null : relCard(ex, sessions, best, () => renderExercise(root, id)),
       h('section', { class: 'card grow-2', 'aria-label': 'Sessions' },
         h('h2', null, 'Sessions'),
         hist.length ? h('div', { class: 'list' }, hist.slice(0, 30).map(s => sessionRow(s, s.sets.filter(x => !x.warmup && !x.round_no).map(x => `${liftDisplay(x.weight_kg) || 'BW'}x${x.reps ?? '-'}`).join(', '))))
           : h('p', { class: 'note' }, 'Not logged yet.'))),
     ...extra));
   chipsUnderTitle();
+}
+
+/** Estimated max card, in pounds or as a multiple of trend weight on each session's date. */
+function relCard(ex, sessions, best, redraw) {
+  let rel = false;
+  try { rel = localStorage.getItem('ff_rel') === '1'; } catch {}
+  const bwAt = sessions.map(s => trendKgOn(s.date));
+  const vals = rel ? best.map((b, i) => (b && bwAt[i] ? b / bwAt[i] : null)) : best.map(toDisplayW);
+  const lastI = best.map((b, i) => (b ? i : -1)).filter(i => i >= 0).pop();
+  const nowBw = trendKgOn(todayISO());
+  const cur = lastI == null ? null : best[lastI];
+  const curRel = cur && nowBw ? cur / nowBw : null;
+  const firstRel = vals.find(v => v != null);
+  const marks = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 3];
+  const next = curRel ? marks.find(m => m > curRel + 0.004) : null;
+  const sw = h('div', { class: 'segmented', role: 'tablist', 'aria-label': 'Show strength as', style: { alignSelf: 'flex-start' } },
+    [['0', `Pounds`.replace('Pounds', wUnit() === 'kg' ? 'Kilograms' : 'Pounds')], ['1', '× bodyweight']].map(([k, l]) => h('button', { role: 'tab', 'aria-selected': String((rel ? '1' : '0') === k),
+      onclick: () => { try { localStorage.setItem('ff_rel', k); } catch {} redraw(); } }, l)));
+  return h('section', { class: 'card grow-3', 'aria-label': 'Estimated one-rep max' },
+    h('div', { class: 'card-head' }, h('h2', null, 'Estimated 1-rep max'), sw),
+    cur ? h('div', { style: { display: 'flex', alignItems: 'baseline', gap: '10px', flexWrap: 'wrap' } },
+      h('span', { class: 'num', style: { fontSize: '40px' } }, rel ? (curRel ? `${curRel.toFixed(2)}×` : '-') : liftDisplay(cur), rel ? null : h('span', { class: 'unit' }, ` ${wUnit()}`)),
+      h('span', { class: 'small muted' }, rel ? `${liftDisplay(cur)} ${wUnit()} at ${nowBw ? `${toDisplayW(nowBw).toFixed(1)} ${wUnit()} trend weight` : 'no trend weight yet'}`
+        : curRel ? `${curRel.toFixed(2)}× your trend weight` : ''),
+      rel && firstRel != null && curRel != null && Math.abs(curRel - firstRel) >= 0.01 ? h('span', { class: 'tag ' + (curRel >= firstRel ? 'ok' : '') }, `${curRel >= firstRel ? '+' : '−'}${Math.abs(curRel - firstRel).toFixed(2)}× in this view`) : null) : null,
+    sessions.length > 1
+      ? chart({ n: sessions.length, w: 640, h: 220, lines: [{ values: vals, color: 'var(--primary)', endDot: true }], dots: [{ values: vals, color: 'var(--primary)' }],
+          xLabels: dateTicks(sessions.map(s => s.date), Math.min(4, sessions.length)), yFormat: rel ? (v) => `${(+v).toFixed(2)}×` : fmt0,
+          label: rel ? `${ex.name} as a multiple of bodyweight by session` : `Estimated one-rep max for ${ex.name} by session` })
+      : h('p', { class: 'note' }, 'Log this exercise in two or more sessions to see a trend.'),
+    next && nowBw ? h('p', { class: 'small', style: { fontWeight: 600 } }, `Next marker: ${next}× bodyweight, ${liftDisplay(next * nowBw)} ${wUnit()} at today's trend weight (${liftDisplay(Math.max(0, next * nowBw - cur))} ${wUnit()} to go).`) : null,
+    h('p', { class: 'note small' }, rel ? 'Your best straight working set each session (Epley), divided by your trend weight that day.' : 'Estimated from your best straight working set each session (Epley formula).'));
 }
 
 /** One session in a move's history: straight sets, circuit rounds, or both, tagged. */

@@ -32,6 +32,10 @@ function default_settings(): array {
             'notify' => true,            // push to this device when the phone is locked
         ],
         'intro_dismissed' => false,      // hide the Getting started card on Today
+        'day_targets' => ['on' => false, 'shift' => 200],  // more calories (as carbs) on lifting days, taken back on rest days
+        'game' => ['on' => true, 'rule' => 4, 'record_alerts' => true, 'streak_alert' => true, 'week_alert' => true, 'milestone_alert' => true, 'pace_alert' => true,
+                   'follow_schedule' => true, 'deload_light' => true, 'pause_until' => null],
+        'desktop' => ['shortcuts' => true, 'side_panels' => true, 'compact' => false],
         'schedule' => [
             'show_today' => true,        // the day's scheduled sessions on Today
             'remind_min' => 30,          // default reminder for new scheduled sessions (null: none)
@@ -137,6 +141,13 @@ function save_settings(int $uid, array $patch): array {
     $ra['notify'] = (bool) $ra['notify'];
     unset($ra);
     $s['intro_dismissed'] = (bool) $s['intro_dismissed'];
+    $s['day_targets']['on'] = (bool) $s['day_targets']['on'];
+    $s['day_targets']['shift'] = (int) max(50, min(600, (int) $s['day_targets']['shift']));
+    foreach (['on', 'record_alerts', 'streak_alert', 'week_alert', 'milestone_alert', 'pace_alert', 'follow_schedule', 'deload_light'] as $k) $s['game'][$k] = (bool) $s['game'][$k];
+    $s['game']['rule'] = (int) max(1, min(6, (int) $s['game']['rule']));
+    $pu = $s['game']['pause_until'];
+    $s['game']['pause_until'] = is_string($pu) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $pu) ? $pu : null;
+    foreach (['shortcuts', 'side_panels', 'compact'] as $k) $s['desktop'][$k] = (bool) $s['desktop'][$k];
     $s['schedule']['show_today'] = (bool) $s['schedule']['show_today'];
     $rm = $s['schedule']['remind_min'];
     $s['schedule']['remind_min'] = $rm === null || $rm === '' ? null : (int) max(0, min(1440, (int) $rm));

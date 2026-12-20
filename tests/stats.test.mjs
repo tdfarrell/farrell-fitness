@@ -1,7 +1,7 @@
 // Insights, body fat and calendar helpers.
 //   node tests/stats.test.mjs
 import assert from 'node:assert/strict';
-import { correlation, compareGroups, strengthOf, monthCells, weekStart, addMonths, targetsOn, dayVerdict } from '../assets/js/stats.js';
+import { correlation, compareGroups, strengthOf, monthCells, weekStart, addMonths, targetsOn, dayVerdict, setLiftDays, dayAdjusted } from '../assets/js/stats.js';
 import { findInsights } from '../assets/js/views/insights.js';
 import { navyBodyFat } from '../assets/js/views/body.js';
 
@@ -82,4 +82,20 @@ t('targets in force on a past day come from the check-in at the time', () => {
   assert.equal(dayVerdict({ date: '2026-10-20', entries: 0, kcal: 0, status: 'exclude' }, { kcal: 2150 }, '2026-10-25'), 'out');
 });
 
+
+t('lifting and rest day targets keep the week total', () => {
+  setLiftDays(['2026-12-14', '2026-12-15', '2026-12-17']);
+  const base = { kcal: 2150, protein: 190, carbs: 215, fat: 70, fiber: 30 };
+  const st = { day_targets: { on: true, shift: 260 } };
+  let total = 0;
+  for (let i = 0; i < 7; i++) total += dayAdjusted(base, `2026-12-${14 + i}`, st).kcal;
+  assert.ok(Math.abs(total - 2150 * 7) <= 3);
+  const lift = dayAdjusted(base, '2026-12-14', st), rest = dayAdjusted(base, '2026-12-16', st);
+  assert.equal(lift.kcal, 2410); assert.equal(lift.carbs, 280); assert.equal(lift.dayType, 'lift');
+  assert.equal(rest.kcal, 1955); assert.equal(rest.dayType, 'rest');
+  assert.equal(dayAdjusted(base, '2026-12-16', { day_targets: { on: false, shift: 260 } }).kcal, 2150);
+  assert.equal(dayAdjusted(base, '2026-12-23', st).kcal, 2150); // a week with no lifting days is left alone
+  assert.equal(targetsOn('2026-12-14', { checkins: [], settings: { program: 'manual', manual_targets: base, day_targets: st.day_targets }, current: base }).kcal, 2410);
+  setLiftDays([]);
+});
 console.log(`\nAll ${n} stats tests passed`);
