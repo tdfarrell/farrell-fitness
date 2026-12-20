@@ -1331,3 +1331,70 @@ a.insight-row .title { font-weight: 600; line-height: 1.3; }
   .review .card { break-inside: avoid; }
 }
 a.list-row { text-decoration: none; color: inherit; }
+
+/* ---------- desktop: grouped sidebar, top bar, search, side panels ---------- */
+.topbar { display: none; }
+kbd { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 6px; box-sizing: border-box; border-radius: 6px;
+  border: 1px solid var(--field); border-bottom-width: 2px; background: var(--ground); color: var(--ink); font: 600 12px var(--body); }
+.kbds { display: inline-flex; gap: 4px; align-items: center; }
+@media (min-width: 1024px) {
+  .sidebar { gap: 2px; padding: 22px 14px; }
+  .sidebar .brand { padding-bottom: 14px; }
+  .sidebar a { height: 38px; font-size: 15px; }
+  .sidebar .nav-group { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #8FA3C2; padding: 14px 12px 4px; }
+  .sidebar .nav-spacer { flex: 1; min-height: 12px; }
+  .topbar { display: flex; align-items: center; gap: 12px; position: sticky; top: 0; z-index: 30; padding: 14px 32px; background: var(--ground); border-bottom: 1px solid var(--line); }
+  .topsearch { flex: 1; max-width: 560px; height: 44px; border-radius: 12px; border: 1px solid var(--field); background: var(--surface); display: flex; align-items: center; gap: 10px;
+    padding: 0 12px; color: var(--muted); font: 500 15px var(--body); cursor: text; text-align: left; }
+  .topsearch svg { width: 18px; height: 18px; flex: none; }
+  .topsearch span { flex: 1; }
+  .top-date { margin-left: auto; font-size: 14px; color: var(--muted); }
+  .top-add { height: 44px; display: inline-flex; align-items: center; gap: 8px; }
+  .top-add svg { width: 18px; height: 18px; }
+  .top-add kbd { background: rgba(255, 255, 255, 0.12); border-color: rgba(255, 255, 255, 0.3); color: #fff; }
+  /* Side panels: sheets slide in from the right instead of covering the page. */
+  body.side-panels .scrim { align-items: stretch; justify-content: flex-end; background: rgba(22, 32, 43, 0.25); }
+  body.side-panels .sheet, body.side-panels .sheet.tall { width: 440px; max-width: 440px; height: 100vh; max-height: 100vh; border-radius: 0; box-shadow: -12px 0 40px rgba(0, 20, 50, 0.18); animation: panel-in 0.2s ease-out; }
+  body.side-panels .sheet .grab { display: none; }
+  body.side-panels .sheet-head { padding-top: 18px; }
+  body.compact .card { padding: 16px 18px; }
+  body.compact .list-row { min-height: 44px; padding-top: 4px; padding-bottom: 4px; }
+  body.compact .data-table td { padding: 6px 10px; }
+}
+@keyframes panel-in { from { transform: translateX(32px); opacity: 0; } to { transform: none; opacity: 1; } }
+.pal-scrim { position: fixed; inset: 0; z-index: 80; background: rgba(0, 20, 50, 0.45); display: flex; justify-content: center; align-items: flex-start; padding-top: 10vh; }
+.palette { width: min(680px, calc(100% - 24px)); max-height: 72vh; background: var(--surface); border-radius: 18px; box-shadow: 0 24px 60px rgba(0, 20, 50, 0.35); display: flex; flex-direction: column; overflow: hidden; }
+.pal-head { display: flex; align-items: center; gap: 12px; padding: 0 18px; height: 62px; border-bottom: 1px solid var(--rule); color: var(--muted); flex: none; }
+.pal-input { flex: 1; border: 0; outline: 0; background: transparent; font: 600 19px var(--body); color: var(--ink); min-width: 0; }
+.pal-list { overflow-y: auto; padding: 6px 8px; display: flex; flex-direction: column; }
+.pal-group { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); padding: 10px 10px 4px; }
+.pal-item { display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 4px 10px; border: 0; border-radius: 10px; background: transparent; color: var(--ink); text-align: left; cursor: pointer; font: inherit; }
+.pal-item.sel { background: var(--tint-primary); }
+.pal-ic { width: 30px; height: 30px; border-radius: 8px; background: var(--tint-primary); color: var(--primary); display: flex; align-items: center; justify-content: center; flex: none; }
+.pal-item.sel .pal-ic { background: var(--surface); }
+.pal-main { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.pal-main span { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pal-hint { font-size: 12px; color: var(--muted); }
+.pal-foot { display: flex; gap: 16px; align-items: center; padding: 10px 18px; border-top: 1px solid var(--rule); font-size: 12px; color: var(--muted); flex: none; }
+.pal-foot kbd { margin-right: 2px; }
+body.logged-out .topbar { display: none !important; }
+
+/* ---------- live workout: three columns on a wide screen ---------- */
+.workout-layout { display: flex; flex-direction: column; gap: 12px; max-width: 760px; }
+.workout-layout .wl-left, .workout-layout .wl-sofar { display: none; }
+.workout-layout .wl-right { display: contents; }
+.workout-layout .rest { order: -1; }
+.wl-outline { display: flex; flex-direction: column; gap: 2px; }
+.wl-outline h2 { font: 600 22px/1.1 var(--display); margin-bottom: 6px; }
+.wl-item { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 8px; border: 0; border-radius: 10px; background: transparent; color: var(--ink); font: 600 15px var(--body); text-align: left; cursor: pointer; }
+.wl-item:hover { background: var(--ground); }
+.wl-item .wl-name { flex: 1; min-width: 0; }
+.wl-dot { width: 20px; height: 20px; border-radius: 10px; border: 2px solid var(--field); box-sizing: border-box; display: flex; align-items: center; justify-content: center; flex: none; color: #fff; }
+.wl-item.done .wl-dot { background: var(--green); border-color: var(--green); }
+@media (min-width: 1200px) {
+  .workout-layout { display: grid; grid-template-columns: 250px minmax(0, 1fr) 330px; align-items: start; max-width: none; gap: 16px; }
+  .workout-layout .wl-left { display: block; position: sticky; top: 92px; }
+  .workout-layout .wl-right { display: flex; flex-direction: column; gap: 12px; position: sticky; top: 92px; }
+  .workout-layout .rest { order: 0; position: static; flex-wrap: wrap; }
+  .workout-layout .wl-sofar { display: flex; }
+}

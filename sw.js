@@ -19,7 +19,7 @@ const PRECACHE = [
   'assets/js/daytime.js', 'assets/js/views/expenditure.js', 'assets/js/views/fueling.js',
   'assets/js/exmodel.js', 'assets/js/rounds.js', 'assets/js/views/roundtimer.js', 'assets/js/views/records.js', 'assets/js/views/bands.js',
   'assets/js/views/analytics.js', 'assets/js/views/processing.js', 'assets/js/views/circuit.js',
-  'assets/js/views/healthx.js', 'assets/js/views/blocks.js', 'assets/js/views/goals.js', 'assets/js/views/review.js',
+  'assets/js/views/healthx.js', 'assets/js/views/blocks.js', 'assets/js/views/goals.js', 'assets/js/views/review.js', 'assets/js/desktop.js',
   'icons/icon-v2.svg', 'icons/logo-mark.svg', 'icons/favicon-v2-32.png', 'icons/icon-v2-192.png', 'icons/apple-touch-icon-v2.png',
   'assets/fonts/barlow-latin-400-normal.woff2', 'assets/fonts/barlow-latin-500-normal.woff2', 'assets/fonts/barlow-latin-600-normal.woff2',
   'assets/fonts/barlow-condensed-latin-500-normal.woff2', 'assets/fonts/barlow-condensed-latin-600-normal.woff2', 'assets/fonts/barlow-condensed-latin-700-normal.woff2',

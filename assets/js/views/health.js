@@ -514,7 +514,25 @@ async function renderLabs(root) {
 
   root.replaceChildren(
     pageHead('Health', 'Labs and blood sugar'),
-    h('div', { class: 'row' }, h('div', { class: 'grow-2 stack' }, glucose), h('div', { class: 'grow-3 stack' }, labCard)));
+    h('div', { class: 'row' }, h('div', { class: 'grow-2 stack' }, glucose), h('div', { class: 'grow-3 stack' }, labCard)),
+    ...(panels.length >= 2 ? [compareLabs(labs, panels.slice(0, 4))] : []));
+}
+
+/** Every marker across the last few panels side by side, values outside the range marked. */
+function compareLabs(labs, panels) {
+  const markers = [...new Set(labs.filter(l => panels.includes(l.date)).map(l => l.marker))].sort();
+  const val = (m, d) => labs.find(l => l.marker === m && l.date === d);
+  const out = (l) => l && ((l.ref_low != null && l.value < l.ref_low) || (l.ref_high != null && l.value > l.ref_high));
+  return h('section', { class: 'card', 'aria-label': 'Compare panels', style: { marginTop: '16px' } },
+    h('div', { class: 'card-head' }, h('h2', null, 'Compare panels'), h('a', { class: 'small', href: '#/health/lab' }, 'Trends')),
+    h('div', { class: 'table-wrap' }, h('table', { class: 'data-table' },
+      h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Marker'), ...panels.map(d => h('th', { scope: 'col', class: 'r' }, shortDate(d).split(', ').slice(1).join(', '))), h('th', { scope: 'col', class: 'r' }, 'Range'))),
+      h('tbody', null, markers.map(m => {
+        const ref = labs.find(l => l.marker === m && (l.ref_low != null || l.ref_high != null));
+        return h('tr', null, h('td', null, h('a', { href: `#/health/lab/${encodeURIComponent(m)}` }, m)),
+          ...panels.map(d => { const l = val(m, d); return h('td', { class: 'r', style: out(l) ? { fontWeight: 700, color: 'var(--red)' } : null }, l ? String(l.value) : ''); }),
+          h('td', { class: 'r small muted' }, ref ? (ref.ref_low != null && ref.ref_high != null ? `${ref.ref_low}–${ref.ref_high}` : ref.ref_low != null ? `≥ ${ref.ref_low}` : `< ${ref.ref_high}`) : ''));
+      })))));
 }
 
 function rangeBar(l) {

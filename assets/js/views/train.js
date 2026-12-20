@@ -1400,9 +1400,7 @@ function renderActive(root) {
       h('div', { class: 'actions' },
         h('button', { class: 'btn sm ghost', onclick: async () => { if (await confirmSheet('Discard workout?', 'Everything logged in this session will be lost.', 'Discard')) { stopRest(); dropHold(); writeActive(null); location.hash = '#/train'; } } }, 'Discard'),
         h('button', { class: 'btn sm primary', onclick: finish }, 'Finish'))),
-    h('div', { class: 'stack', style: { maxWidth: '760px' } },
-      restBox,
-      cards,
+    workoutLayout(w, cards, restBox,
       h('button', { class: 'btn block', onclick: () => formatSheet() }, 'Add exercise, superset or circuit'),
       h('label', { class: 'field' }, 'Notes', h('textarea', { oninput: (e) => { w.notes = e.target.value; save(); } }, w.notes || ''))));
 
@@ -1414,6 +1412,41 @@ function renderActive(root) {
     clearInterval(tick); clearInterval(restTimer); restTimer = null; document.removeEventListener('visibilitychange', onVisible);
     clearInterval(holdInt); holdInt = null; holdUI.full?.root.remove(); holdUI.full = null; keepAwake(false);
   };
+}
+
+/**
+ * The live workout: on a phone, the rest timer above the exercise cards. On a wide screen, three columns:
+ * the workout outline (click to jump), the cards, and the rest timer with totals so far.
+ */
+function workoutLayout(w, cards, restBox, ...rest) {
+  const outline = h('div', { class: 'wl-outline' });
+  const soFar = h('div', { class: 'wl-sofar card' });
+  const draw = () => {
+    const entries = w.exercises;
+    outline.replaceChildren(h('h2', null, w.name), ...entries.map((ex, i) => {
+      const isBlock = ex.type === 'block';
+      const b = isBlock ? (w.blocks || []).find(x => x.id === ex.block) : null;
+      const sets = isBlock ? [] : (ex.sets || []).filter(x => !x.warmup);
+      const done = sets.filter(x => x.done).length;
+      const all = sets.length && done === sets.length;
+      return h('button', { class: 'wl-item' + (all ? ' done' : ''), type: 'button', onclick: () => cards.children[i]?.scrollIntoView({ behavior: 'smooth', block: 'start' }) },
+        h('span', { class: 'wl-dot', 'aria-hidden': 'true' }, all ? icon('check', 12) : null),
+        h('span', { class: 'wl-name' }, isBlock ? (b?.name || 'Timed block') : ex.name),
+        h('span', { class: 'tiny muted' }, isBlock ? `${b?.rounds || ''} rounds`.trim() : `${done} of ${sets.length}`));
+    }));
+    const work = entries.filter(e => !e.type).flatMap(e => (e.sets || []).filter(x => x.done && !x.warmup));
+    const vol = work.reduce((a, x) => a + (fromDisplayW(x.weight) || 0) * (parseInt(x.reps, 10) || 0), 0);
+    soFar.replaceChildren(...[h('h2', null, 'So far'), h('div', { class: 'grid-2' },
+      h('div', { class: 'stat' }, h('span', { class: 'num', style: { fontSize: '26px' } }, fmt0(toDisplayW(vol))), h('span', { class: 'label' }, `Volume, ${wUnit()}`)),
+      h('div', { class: 'stat' }, h('span', { class: 'num', style: { fontSize: '26px' } }, String(work.length)), h('span', { class: 'label' }, 'Sets done'))),
+      (w.recs || []).length ? h('span', { class: 'small', style: { fontWeight: 600, color: 'var(--warn-ink)' } }, `${w.recs.length} record${w.recs.length === 1 ? '' : 's'} today`) : null].filter(Boolean));
+  };
+  draw();
+  new MutationObserver(() => draw()).observe(cards, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-pressed'] });
+  return h('div', { class: 'workout-layout' },
+    h('aside', { class: 'wl-left', 'aria-label': 'Workout outline' }, h('div', { class: 'card' }, outline)),
+    h('div', { class: 'wl-main stack' }, cards, ...rest),
+    h('aside', { class: 'wl-right', 'aria-label': 'Rest timer and totals' }, restBox, soFar));
 }
 
 /* ---------- saved workout ---------- */

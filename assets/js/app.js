@@ -25,6 +25,7 @@ import * as users from './views/users.js';
 import * as goals from './views/goals.js';
 import { openQuickAddMenu } from './quickadd.js';
 import { recordRoute, initEdgeSwipe } from './nav.js';
+import { initDesktop, applyDesktopPrefs } from './desktop.js';
 
 const milestones = { render: (root, p) => goals.render(root, ['milestones', ...p]) };
 const review = { render: async (root, p) => (await import('./views/review.js')).render(root, p) };
@@ -77,9 +78,17 @@ async function route() {
   // same screen (after a quick add, a sync) keep their place.
   const screen = location.hash.split('?')[0];
   if (screen !== lastScreen) { scroller.scrollTop = 0; lastScreen = screen; }
+  // The sidebar link whose route is the longest match for this screen lights up (food/diary beats food).
+  const path = [current, ...params].join('/');
+  let bestA = null, bestLen = -1;
   document.querySelectorAll('[data-route]').forEach(a => {
-    if (a.dataset.route === current) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    const r = a.dataset.route;
+    if ((path === r || path.startsWith(r + '/')) && r.length > bestLen) { bestA = a; bestLen = r.length; }
+    a.removeAttribute('aria-current');
   });
+  if (!bestA && current === 'food' && !params.length) bestA = document.querySelector('[data-route="food"]');
+  bestA?.setAttribute('aria-current', 'page');
+  applyDesktopPrefs();
   document.querySelectorAll('[data-tab]').forEach(a => {
     if (a.dataset.tab === (TAB[current] || 'more')) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
@@ -183,6 +192,7 @@ window.addEventListener('online', updateOnline);
 window.addEventListener('offline', updateOnline);
 
 window.addEventListener('hashchange', route);
+initDesktop();
 // The + button (bottom bar on phones, sidebar on desktop).
 document.addEventListener('click', (e) => {
   if (e.target.closest?.('[data-quick-add]') && state.user) openQuickAddMenu();
