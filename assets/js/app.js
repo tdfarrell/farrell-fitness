@@ -22,12 +22,15 @@ import * as report from './views/report.js';
 import * as projection from './views/projection.js';
 import * as phases from './views/phases.js';
 import * as users from './views/users.js';
+import * as goals from './views/goals.js';
 import { openQuickAddMenu } from './quickadd.js';
 import { recordRoute, initEdgeSwipe } from './nav.js';
 
-const VIEWS = { today, food, plans, weight, train, progress, whoop, settings, health, habits, journal, more, body, insights, report, projection, phases, users };
+const milestones = { render: (root, p) => goals.render(root, ['milestones', ...p]) };
+const review = { render: async (root, p) => (await import('./views/review.js')).render(root, p) };
+const VIEWS = { today, food, plans, weight, train, progress, whoop, settings, health, habits, journal, more, body, insights, report, projection, phases, users, goals, milestones, review };
 const TITLES = { today: 'Today', food: 'Food', plans: 'Meal plans', weight: 'Weight', train: 'Training', progress: 'Progress', whoop: 'WHOOP',
-  settings: 'Settings', health: 'Health', habits: 'Habits', journal: 'Journal', more: 'More', body: 'Body', insights: 'Insights', report: 'Weekly report', projection: 'Goal projection', phases: 'Diet phases', users: 'Users' };
+  settings: 'Settings', health: 'Health', habits: 'Habits', journal: 'Journal', more: 'More', body: 'Body', insights: 'Insights', report: 'Weekly report', projection: 'Goal projection', phases: 'Diet phases', users: 'Users', goals: 'Goals and challenges', milestones: 'Milestones', review: 'Reviews' };
 // Which bottom tab lights up for each screen.
 const TAB = { today: 'today', food: 'food', plans: 'food', train: 'train' };
 const root = document.getElementById('view');

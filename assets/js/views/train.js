@@ -974,7 +974,7 @@ function renderActive(root) {
             if (!s.reps) { toast('Enter reps first', 'error'); return; }
           }
           s.done = !s.done; save(); drawCards();
-          if (s.done) afterSetDone(ex);
+          if (s.done) { afterSetDone(ex); checkRecord(w, ex, s, save); }
         } }, icon('check'))), effRow].filter(Boolean);
     });
     card.append(
@@ -1356,9 +1356,11 @@ function renderActive(root) {
     try {
       const r = await post('workouts/save', { id: w.id, date: w.date, name: w.name, notes: w.notes || null, duration_min: w.duration_min || minutes(), effort: effort || null,
         started_at: w.id ? (w.orig_started_at ?? null) : Math.round(w.started_at / 1000), sets, blocks: blocksOut() });
+      const recs = w.recs || [];
       dropHold(); writeActive(null); histCache.clear(); dropCircuitInfo(); stopRest();
       toast(r.queued ? 'Workout saved offline. It will sync when you reconnect.' : 'Workout saved');
       const after = r.queued ? '#/train' : `#/train/${r.workout.id}`;
+      if (!r.queued && state.settings?.game?.on !== false) { try { sessionStorage.setItem('ff_recap', JSON.stringify({ id: r.workout.id, name: w.name, recs })); } catch {} }
       // A cool-down attached to the routine (or the scheduled session) comes next.
       location.hash = w.cooldown_id && !r.queued ? `#/train/stretch/run/${w.cooldown_id}?next=${encodeURIComponent(after)}` : after;
     } catch (e) { toast(e.message, 'error'); }
@@ -1419,6 +1421,7 @@ function renderActive(root) {
 async function renderSaved(root, id) {
   root.replaceChildren(loading());
   const [{ workout: w }, exList, sum] = await Promise.all([get('workouts/get', { id }), exercises(), get('workouts/summary', { id }).catch(() => null)]);
+  setTimeout(() => showRecap(id), 400);
   const defs = Object.fromEntries(exList.map(e => [e.id, e]));
   const blockFmt = Object.fromEntries((w.blocks || []).map(b => [b.label, b]));
   const tracked = (w.blocks || []).filter(b => b.track);
@@ -1561,6 +1564,74 @@ function relCard(ex, sessions, best, redraw) {
       : h('p', { class: 'note' }, 'Log this exercise in two or more sessions to see a trend.'),
     next && nowBw ? h('p', { class: 'small', style: { fontWeight: 600 } }, `Next marker: ${next}× bodyweight, ${liftDisplay(next * nowBw)} ${wUnit()} at today's trend weight (${liftDisplay(Math.max(0, next * nowBw - cur))} ${wUnit()} to go).`) : null,
     h('p', { class: 'note small' }, rel ? 'Your best straight working set each session (Epley), divided by your trend weight that day.' : 'Estimated from your best straight working set each session (Epley formula).'));
+}
+
+/**
+ * A completed working set that beats your best: a higher estimated max, or more reps at that weight or heavier.
+ * Shows a banner (with a buzz) and remembers it for the recap. Earlier sets in this workout count as history.
+ */
+async function checkRecord(w, ex, s, save) {
+  const g = state.settings?.game;
+  if (g && (g.on === false || g.record_alerts === false)) return;
+  if (s.warmup || ex.type || !['lift', 'olympic'].includes(ex.kind || 'lift')) return;
+  const kg = fromDisplayW(s.weight), reps = parseInt(s.reps, 10);
+  if (!(kg > 0 && reps > 0)) return;
+  const hist = await history(ex.exercise_id);
+  const past = hist.flatMap(x => x.sets.filter(y => !y.warmup && !y.round_no && y.weight_kg > 0 && y.reps > 0).map(y => ({ kg: y.weight_kg, reps: y.reps, date: x.date })));
+  if (!past.length) return; // a first session sets the baseline, not a record
+  const here = ex.sets.filter(y => y !== s && y.done && !y.warmup).map(y => ({ kg: fromDisplayW(y.weight), reps: parseInt(y.reps, 10) })).filter(y => y.kg > 0 && y.reps > 0);
+  const all = [...past, ...here];
+  const best = Math.max(...all.map(y => e1rm(y.kg, y.reps)));
+  const bestAt = all.filter(y => y.kg >= kg - 0.01);
+  const mostReps = bestAt.length ? Math.max(...bestAt.map(y => y.reps)) : 0;
+  const e = e1rm(kg, reps);
+  let text = null;
+  if (e > best + 0.05) {
+    const prev = past.filter(y => e1rm(y.kg, y.reps) >= best - 0.05).sort((a, b) => (a.date < b.date ? 1 : -1))[0];
+    text = { title: `${ex.name} e1RM ${liftDisplay(e)} ${wUnit()}`, sub: `Was ${liftDisplay(best)}${prev ? ` on ${shortDate(prev.date).split(', ').slice(1).join(', ')}` : ''} · ${liftDisplay(kg)} × ${reps}` };
+  } else if (mostReps && reps > mostReps) {
+    text = { title: `${ex.name}: ${reps} reps at ${liftDisplay(kg)} ${wUnit()}`, sub: `Your most at that weight (was ${mostReps})` };
+  }
+  if (!text) return;
+  s.rec = true;
+  w.recs = [...(w.recs || []).filter(r => r.exercise_id !== ex.exercise_id || r.title !== text.title), { exercise_id: ex.exercise_id, ...text }];
+  save();
+  showRecordBanner(text);
+}
+
+function showRecordBanner({ title, sub }) {
+  document.querySelectorAll('.rec-banner').forEach(x => x.remove());
+  const el = h('div', { class: 'rec-banner', role: 'status' },
+    h('span', { class: 'rec-ic', 'aria-hidden': 'true' }, icon('trophy', 22)),
+    h('span', { class: 'rec-text' }, h('span', { class: 'rec-kicker' }, 'NEW BEST'), h('b', null, title), h('span', null, sub)),
+    h('button', { class: 'icon-btn', 'aria-label': 'Dismiss', onclick: () => el.remove() }, icon('close', 18)));
+  document.body.append(el);
+  try { navigator.vibrate?.([60, 40, 60]); } catch {}
+  setTimeout(() => el.remove(), 6000);
+}
+
+/** After saving: records, compared with last time, this week's lifting challenge and any new milestone. */
+async function showRecap(id) {
+  let info = null;
+  try { info = JSON.parse(sessionStorage.getItem('ff_recap') || 'null'); sessionStorage.removeItem('ff_recap'); } catch {}
+  if (!info || info.id !== id) return;
+  const [game, ms] = await Promise.all([get('game').catch(() => null), get('milestones').catch(() => null)]);
+  const fresh = (ms?.milestones || []).filter(m => m.earned && m.seen === false);
+  const lift = game?.state?.week?.items?.find(it => it.metric === 'workouts');
+  if (!info.recs.length && !fresh.length && !lift) return;
+  if (fresh.length) post('milestones/seen', {}).catch(() => {});
+  const sh = openSheet({
+    title: `${info.name} done`,
+    body: h('div', { class: 'stack recap' },
+      info.recs.length ? h('div', { class: 'recap-hero' }, h('span', { class: 'badge earned', style: { width: '64px', height: '64px' } }, h('span', null, icon('trophy', 28))),
+        h('b', { class: 'recap-big' }, `${info.recs.length} record${info.recs.length === 1 ? '' : 's'} today`),
+        h('div', { class: 'list' }, info.recs.map(r => h('div', { class: 'list-row' }, h('div', { class: 'main' }, h('span', { class: 'title' }, r.title), h('span', { class: 'small muted' }, r.sub)))))) : null,
+      lift ? h('div', { class: 'callout' }, icon(lift.met ? 'check' : 'train', 18), h('span', { class: 'main small inline' },
+        `${lift.name}: ${lift.value} of ${lift.needed}${lift.met ? ', met' : ''}. ${game.state.week.met} of ${game.state.week.total} challenges met this week.`)) : null,
+      fresh.length ? h('div', { class: 'stack', style: { gap: '8px' } }, h('span', { class: 'tiny', style: { fontWeight: 700, color: 'var(--warn-ink)' } }, 'MILESTONE'),
+        ...fresh.slice(0, 3).map(m => h('a', { class: 'list-row linkish', href: `#/milestones/${encodeURIComponent(m.key)}`, onclick: () => sh.close() }, h('div', { class: 'main' }, h('span', { class: 'title' }, m.name))))) : null,
+      h('button', { class: 'btn primary block', onclick: () => sh.close() }, 'Done')),
+  });
 }
 
 /** One session in a move's history: straight sets, circuit rounds, or both, tagged. */

@@ -830,6 +830,48 @@ check($bl['active']['now']['phase'] === 'deload' && $bl['active']['now']['set_fa
 [, $bl] = api('blocks/end', ['id' => $bl['active']['id']]);
 check($bl['active'] === null, 'ending a block stops it');
 
+/* Goals, challenges, streaks, passes, milestones */
+require_once __DIR__ . '/../api/lib/game.php';
+$W = fn(int $i, int $met, int $total = 5, int $need = 4) => ['week' => date('Y-m-d', strtotime("2026-01-05 +" . (7 * $i) . " days")), 'met' => $met, 'total' => $total, 'needed' => $need];
+$st = game_streak([$W(0, 4), $W(1, 4), $W(2, 4), $W(3, 4), $W(4, 4), $W(5, 4)]);
+check($st['streak'] === 6 && $st['passes'] === 1 && $st['next_run_at'] === 10, 'six counted weeks in a row earn a pass');
+$st = game_streak([$W(0, 5), $W(1, 2), $W(2, 4)]);
+check($st['streak'] === 2 && $st['passes'] === 0 && $st['marks'][$W(1, 0)['week']] === 'pass', 'a perfect week earns a pass that covers the next miss');
+$st = game_streak([$W(0, 4), $W(1, 2), $W(2, 4)]);
+check($st['streak'] === 2 && $st['marks'][$W(1, 0)['week']] === 'comeback', 'a miss with no pass is repaired by a counted week after it');
+$st = game_streak([$W(0, 4), $W(1, 4), $W(2, 2), $W(3, 1), $W(4, 4)]);
+check($st['streak'] === 1 && $st['marks'][$W(2, 0)['week']] === 'missed', 'two misses in a row end the streak');
+$st = game_streak([$W(0, 5), $W(1, 5), $W(2, 5), $W(3, 2), $W(4, 2), $W(5, 4)]);
+check($st['passes'] <= 2 && $st['marks'][$W(3, 0)['week']] === 'pass' && $st['marks'][$W(4, 0)['week']] === 'comeback', 'at most 2 passes, never two pass weeks in a row');
+$monday = date('Y-m-d', strtotime('monday this week', strtotime("$today 12:00")));
+[$st, $g] = api('game/save', ['kind' => 'challenge', 'metric' => 'logged_days', 'name' => 'Log 2 days a week', 'per_week' => 2, 'start_date' => date('Y-m-d', strtotime("$monday -21 days"))]);
+check($st === 200 && count($g['challenges']) === 1 && $g['state']['week']['total'] === 1, 'a challenge is saved and this week is measured');
+check((int) q_val('SELECT COUNT(*) FROM game_weeks WHERE user_id = 1') === 3, 'past weeks are stored once');
+[$st] = api('game/save', ['kind' => 'challenge', 'metric' => 'bogus', 'name' => 'x']);
+check($st === 400, 'an unknown challenge measure is refused');
+[$st] = api('game/save', ['kind' => 'goal', 'metric' => 'lift', 'ref' => 999999, 'name' => 'x', 'target' => 100, 'end_date' => date('Y-m-d', strtotime('+60 days'))]);
+check($st === 400, "a lift goal needs one of your exercises");
+[$st, $g] = api('game/save', ['kind' => 'goal', 'metric' => 'weight', 'name' => 'Weight 80 kg', 'target' => 80, 'end_date' => date('Y-m-d', strtotime('+60 days'))]);
+$goal = $g['goals'][0] ?? null;
+check($st === 200 && $goal && $goal['name'] === 'Weight 80 kg' && in_array($goal['state'], ['ahead', 'on_pace', 'behind', 'waiting', 'hit'], true) && is_array($goal['series']), 'a weight goal reports progress and pace');
+[$st] = api('game/save', ['kind' => 'goal', 'metric' => 'weight', 'name' => 'Bad', 'target' => 80, 'start_date' => $today, 'end_date' => $yday]);
+check($st === 400, 'a goal must end after it starts');
+[, $ms] = api('milestones');
+$keys = array_column($ms['milestones'], 'key');
+check(in_array('workouts_10', $keys, true) && in_array('streak_4', $keys, true) && isset($ms['milestones'][0]['pct']), 'milestones list progress toward each');
+[, $ms2] = api('milestones');
+check($ms2['new'] === [], 'a milestone is only new once');
+[, $g] = api('game/delete', ['id' => $goal['id']]);
+check(!array_filter($g['goals'], fn($x) => $x['id'] === $goal['id']), 'a goal can be deleted');
+
+/* Reviews */
+[$st, $rv] = api('review', null, ['from' => date('Y-m-d', strtotime('-30 days')), 'to' => $today]);
+check($st === 200 && isset($rv['training']['workouts'], $rv['prev_training']['workouts'], $rv['bp'], $rv['weeks']) && is_array($rv['top_foods']), 'a month review has training, previous month, health and challenge weeks');
+[$st, $rv] = api('review', null, ['from' => date('Y-m-d', strtotime('-364 days')), 'to' => $today]);
+check($st === 200 && is_array($rv['lifts']), 'a year review lists strength gains');
+[$st] = api('review', null, ['from' => $today, 'to' => $yday]);
+check($st === 400, 'a review period must not end before it starts');
+
 /* Fixing or deleting a body measurement entry */
 api('measurements/save_many', ['date' => $yday, 'values' => ['waist' => 90.5, 'neck' => 40]]);
 $wid = (int) q_val("SELECT id FROM measurements WHERE user_id = 1 AND kind = 'waist' AND date = ?", [$yday]);

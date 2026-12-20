@@ -201,6 +201,10 @@ export async function render(root, params = []) {
             h('span', { class: 'small muted' }, 'Add people and manage accounts'))),
         icon('right', 20)) : null,
       form,
+      toggleCard('Game features', 'game', [['on', 'Game features', 'Goals, challenges, streaks, passes and milestones. Off hides them all.'], ['record_alerts', 'Record alerts in workouts', 'A banner and a short buzz when a set beats your best'],
+        ['streak_alert', 'Streak at risk', 'Friday 6 pm, only when the week can still count'], ['week_alert', 'Week counted', 'Sunday 6 pm'], ['milestone_alert', 'Milestones', 'When earned'], ['pace_alert', 'Goal pace', 'Monday 8 am, only when a goal is behind']], root),
+      toggleCard('Desktop', 'desktop', [['shortcuts', 'Keyboard shortcuts', 'Press ? anywhere to see them'], ['side_panels', 'Open panels on the side', 'Sheets such as Add food open beside the page on a wide screen'],
+        ['compact', 'Compact tables', 'More rows on screen']], root),
       st.enabled ? whoopSec : null,
       !standalone ? h('section', { class: 'card', 'aria-label': 'Install' },
         h('h2', null, 'Install the app'),
@@ -222,4 +226,15 @@ export async function render(root, params = []) {
           } }, 'Download all my data'),
           h('button', { class: 'btn sm danger', onclick: async () => { await post('auth/logout', {}); location.hash = '#/login'; location.reload(); } }, 'Sign out')),
         h('a', { href: 'privacy.html', class: 'small' }, 'Privacy policy'))));
+}
+
+/** A card of on/off settings that save as you tap. */
+function toggleCard(title, key, rows, root) {
+  const cur = state.settings[key] || {};
+  return h('section', { class: 'card', 'aria-label': title, style: { gap: 0 } },
+    h('h2', { style: { marginBottom: '6px' } }, title),
+    rows.map(([k, l, d]) => h('label', { class: 'check-row' }, h('input', { type: 'checkbox', checked: !!cur[k], disabled: key === 'game' && k !== 'on' && !cur.on, onchange: async (e) => {
+      try { await post('settings', { [key]: { ...state.settings[key], [k]: e.target.checked } }); markStale(); await loadSummary(true); applyTheme(); if (k === 'on' || key === 'desktop') render(root); }
+      catch (err) { toast(err.message, 'error'); }
+    } }), h('span', null, h('span', { style: { fontWeight: 600 } }, l), h('br'), h('span', { class: 'tiny muted' }, d)))));
 }

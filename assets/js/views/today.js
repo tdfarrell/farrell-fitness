@@ -23,7 +23,7 @@ export async function render(root) {
   const avgRec = recent7.length ? recent7.reduce((a, b) => a + b, 0) / recent7.length : null;
 
   const healthOn = hasHealth(days.slice(-30));
-  const [workoutsRes, hb, meds, jr, drinks, plan, daytime, extra, diary, out7] = await Promise.all([
+  const [workoutsRes, hb, meds, jr, drinks, plan, daytime, extra, diary, out7, game] = await Promise.all([
     get('workouts', { from: days[Math.max(0, days.length - 14)].date, to: today }).catch(() => ({ workouts: [], whoop: [] })),
     get('habits', { date: today, days: 7 }).catch(() => null),
     get('health/items', { date: today }).catch(() => null),
@@ -34,6 +34,7 @@ export async function render(root) {
     get('insights/data', { from: days[Math.max(0, days.length - 91)].date, to: today }).catch(() => null),
     get('diary', { date: today }).catch(() => null),
     get('output', { from: days[Math.max(0, days.length - 7)].date, to: today }).catch(() => null),
+    settings.game?.on ? get('game').catch(() => null) : null,
   ]);
   const s28 = model.series.slice(-28);
   const s56 = model.series.slice(-56);
@@ -266,6 +267,7 @@ export async function render(root) {
       // With WHOOP on, recovery and sleep take the slot beside calories and Activity gets its own row.
       whoopOn() && activityCard ? h('div', { class: 'row' }, activityCard) : null,
       planCard,
+      gameCard(game),
       insightCard,
       habitsCard || medsCard ? h('div', { class: 'row' }, habitsCard, medsCard) : null,
       drinksEl ? h('div', { class: 'row' }, drinksEl) : null,
@@ -294,6 +296,26 @@ function fuelTip(planned, daytime, diary) {
   const carbs = (diary?.entries || []).filter(e => Number(e.created_at) >= since).reduce((a, e) => a + (e.carbs || 0), 0);
   return h('a', { class: 'callout', href: '#/insights/fueling' }, icon('torch', 18),
     h('span', { class: 'main small inline' }, `Your top sets run about ${fmt1(cb.high.pct).replace('.0', '')}% heavier with 40 g+ carbs in the 3 hours before. ${fmt0(carbs)} g in the last 3 hours.`));
+}
+
+/** This week's challenges and the goals you pinned to Today. */
+function gameCard(game) {
+  if (!game) return null;
+  const wk = game.state.week;
+  const items = (wk?.items || []).filter(it => game.challenges.find(c => c.id === it.id)?.show_today);
+  const goals = game.goals.filter(g => g.status === 'active' && g.show_today).slice(0, 2);
+  if (!items.length && !goals.length) return null;
+  const left = wk ? Math.max(0, wk.needed - wk.met) : 0;
+  return h('a', { class: 'card linkish game-today', href: '#/goals' + (items.length ? '/challenges' : ''), 'aria-label': 'Goals and challenges' },
+    h('div', { class: 'card-head' }, h('h2', null, items.length ? "This week's challenges" : 'Goals'),
+      wk && wk.total ? h('span', { class: 'small muted' }, `${wk.met} of ${wk.total} met · ${game.state.streak} week${game.state.streak === 1 ? '' : 's'} in a row`) : null),
+    game.state.comeback ? h('span', { class: 'small', style: { fontWeight: 600, color: 'var(--primary)' } }, 'Comeback week: make this week count and the streak carries on.') : null,
+    items.length ? h('div', { class: 'game-chips' }, items.map(it => h('span', { class: 'game-chip ' + (it.met ? 'met' : it.possible ? '' : 'out') },
+      it.met ? icon('check', 14) : null, `${it.name.replace(/, \d days a week$| a week$/, '')}: ${it.metric === 'steps_avg' ? fmt0(it.value) : `${fmt0(it.value)}/${fmt0(it.needed)}`}`))) : null,
+    wk && wk.total && wk.met < wk.needed && wk.possible ? h('span', { class: 'small muted' }, `${left} more to make this week count.`) : null,
+    goals.length ? h('div', { class: 'stack', style: { gap: '8px' } }, goals.map(g => h('div', { class: 'goal-mini' },
+      h('div', { class: 'card-head' }, h('span', { style: { fontWeight: 600 } }, g.name), h('span', { class: 'tag ' + (g.state === 'behind' ? 'warn' : 'ok') }, { ahead: 'Ahead', on_pace: 'On pace', behind: 'Behind', waiting: 'No data yet', hit: 'Hit' }[g.state] || '')),
+      h('span', { class: 'meter goal-meter' }, h('span', { style: { width: `${g.pct}%` } }))))) : null);
 }
 
 function rerender(root) { state.stale = true; render(root); }

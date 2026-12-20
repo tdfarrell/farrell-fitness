@@ -26,6 +26,7 @@ require __DIR__ . '/lib/records.php';
 require __DIR__ . '/lib/circuits.php';
 require __DIR__ . '/lib/blocks.php';
 require __DIR__ . '/lib/game.php';
+require __DIR__ . '/lib/review.php';
 require __DIR__ . '/lib/output.php';
 require __DIR__ . '/lib/report.php';
 require __DIR__ . '/lib/nutrition.php';

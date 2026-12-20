@@ -44,7 +44,9 @@ export async function render(root) {
         row('#/plans', 'plans', 'Meal plans', pl ? `${pl.plans.length} saved plan${pl.plans.length === 1 ? '' : 's'}` : 'Plan a day of food'),
       ]),
       group('Progress', [
-        row('#/report', 'report', 'Weekly report', 'This week so far'),
+        row('#/goals', 'target', 'Goals and challenges', 'Measurements with a date, weekly targets with streaks'),
+        row('#/review', 'report', 'Reviews', 'Your week, month and year'),
+        row('#/milestones', 'trophy', 'Milestones', 'Badges for real results'),
         row('#/insights', 'bulb', 'Insights', 'Patterns across food, activity and training'),
         row('#/phases', 'phases', 'Diet phases', state.phase ? `${PHASE_TYPES[state.phase.type].name} now${state.phase.end ? `, until ${shortDate(state.phase.end).split(', ').slice(1).join(', ')}` : ''}` : 'Plan cuts, breaks and reverse diets'),
         row('#/projection', 'target', 'Goal projection', settings.goal.target_kg ? `Goal ${fmtW(settings.goal.target_kg)} ${wUnit()}` : 'When you\'ll reach your goal'),
