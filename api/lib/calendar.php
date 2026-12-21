@@ -110,10 +110,9 @@ function ics_line(string $line): string {
     return $out . $line . "\r\n";
 }
 
-/** Minutes a planned session takes: "45 min" in its detail if there is one, else a default for its kind. */
+/** Minutes a planned session takes: its Length, else a default for its kind. */
 function calendar_minutes(array $o): int {
-    if (!empty($o['detail']) && preg_match('/(\d{1,3})\s*min/i', $o['detail'], $m)) return max(5, (int) $m[1]);
-    return CALENDAR_MINUTES[$o['kind']] ?? 60;
+    return !empty($o['duration_min']) ? (int) $o['duration_min'] : (CALENDAR_MINUTES[$o['kind']] ?? 60);
 }
 
 /** Builds the .ics text. Times are the app's time zone (config), sent as UTC so every calendar app reads them the same. */

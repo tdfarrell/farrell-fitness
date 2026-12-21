@@ -884,7 +884,7 @@ check($st === 400, 'an end date before the start is refused');
 
 /* Calendar view and the calendar subscription link */
 $future = date('Y-m-d', strtotime('+3 days'));
-[$st, $cs] = api('schedule/save', ['kind' => 'cardio', 'repeat' => 'weekly', 'weekdays' => [(int) date('w', strtotime("$future 12:00"))], 'activity' => 'Bike', 'title' => 'Zone 2 ride', 'detail' => '50 min, easy', 'start_date' => $today, 'time' => '07:00']);
+[$st, $cs] = api('schedule/save', ['kind' => 'cardio', 'repeat' => 'weekly', 'weekdays' => [(int) date('w', strtotime("$future 12:00"))], 'activity' => 'Bike', 'title' => 'Zone 2 ride', 'detail' => 'easy', 'duration_min' => 50, 'start_date' => $today, 'time' => '07:00']);
 $calId = (int) q_val("SELECT id FROM workout_schedule WHERE user_id = 1 AND title = 'Zone 2 ride' ORDER BY id DESC LIMIT 1");
 api('schedule/exception', ['id' => $calId, 'date' => date('Y-m-d', strtotime("$future 12:00 +7 days")), 'action' => 'skip']);
 $extra = db_insert('workouts', ['user_id' => 1, 'date' => $yday, 'name' => 'Unplanned pump', 'duration_min' => 40, 'created_at' => time()]);
@@ -903,7 +903,7 @@ check($st === 200 && $cl['on'] && preg_match('/r=calendar\/feed&t=[a-f0-9]{40}$/
 $tok = substr($cl['url'], -40);
 [$st, $ics, $type] = api('calendar/feed', null, ['t' => $tok], ['anonymous' => true, 'headers' => [], 'raw' => true]);
 check($st === 200 && str_starts_with((string) $type, 'text/calendar') && str_starts_with($ics, "BEGIN:VCALENDAR\r\n") && str_ends_with($ics, "END:VCALENDAR\r\n"), 'the feed is an iCalendar file, no sign-in needed');
-check(str_contains($ics, 'SUMMARY:Zone 2 ride\, 50 min\, easy') && str_contains($ics, 'DTSTART:' . gmdate('Ymd\THis\Z', strtotime("$future 07:00"))) && str_contains($ics, 'DTEND:' . gmdate('Ymd\THis\Z', strtotime("$future 07:50"))), 'planned sessions are in it with their time and length');
+check(str_contains($ics, 'SUMMARY:Zone 2 ride\, easy') && str_contains($ics, 'DTSTART:' . gmdate('Ymd\THis\Z', strtotime("$future 07:00"))) && str_contains($ics, 'DTEND:' . gmdate('Ymd\THis\Z', strtotime("$future 07:50"))), 'planned sessions are in it with their time and length');
 check(!str_contains($ics, 'ff-s' . $calId . '-' . date('Ymd', strtotime("$future 12:00 +7 days"))), 'skipped dates are left out');
 check(str_contains($ics, 'SUMMARY:✓ Unplanned pump'), 'past workouts show as done');
 check(!array_filter(explode("\r\n", $ics), fn($l) => strlen($l) > 75), 'lines are folded at 75 octets');
@@ -924,6 +924,23 @@ q('DELETE FROM workouts WHERE id = ?', [$extra]);
 q('DELETE FROM workout_schedule WHERE id = ?', [$calId]);
 require_once __DIR__ . '/../api/lib/calendar.php';
 check(ics_text("a,b;c\nd\\") === 'a\,b\;c\nd\\\\' && ics_line(str_repeat('é', 50)) === substr(str_repeat('é', 37), 0) . "\r\n " . str_repeat('é', 13) . "\r\n", 'calendar text is escaped and folded on character edges');
+
+/* Length of a scheduled session */
+$rtn = (int) q_val('SELECT id FROM routines WHERE user_id = 1 ORDER BY id LIMIT 1');
+$rname = q_val('SELECT name FROM routines WHERE id = ?', [$rtn]);
+foreach ([50, 54, 58] as $i => $mins) db_insert('workouts', ['user_id' => 1, 'date' => date('Y-m-d', strtotime("-" . (40 + $i) . " days")), 'name' => $rname, 'duration_min' => $mins, 'created_at' => time()]);
+[$st, $len] = api('schedule/lengths');
+check($st === 200 && $len['strength'][$rtn] === 55 && $len['cardio'] === 45, 'a new strength session defaults to your recent average for that routine, to 5 minutes');
+[$st, $r] = api('schedule/save', ['kind' => 'strength', 'ref_id' => $rtn, 'repeat' => 'once', 'start_date' => date('Y-m-d', strtotime('+5 days')), 'time' => '18:00']);
+check($st === 200 && (int) q_val('SELECT duration_min FROM workout_schedule WHERE id = ?', [$r['id']]) === 55, 'saved without a length, it takes the default');
+[$st, $r] = api('schedule/save', ['id' => $r['id'], 'kind' => 'strength', 'ref_id' => $rtn, 'repeat' => 'once', 'start_date' => date('Y-m-d', strtotime('+5 days')), 'time' => '18:00', 'duration_min' => 75]);
+$o = array_values(array_filter($r['occurrences'], fn($o) => $o['schedule_id'] === $r['id']));
+check((int) q_val('SELECT duration_min FROM workout_schedule WHERE id = ?', [$r['id']]) === 75 && ($o[0]['duration_min'] ?? null) === 75, 'your own length is kept and comes back with each date');
+q('UPDATE workout_schedule SET duration_min = NULL WHERE id = ?', [$r['id']]);
+q("UPDATE meta SET v = '15' WHERE k = 'schema_version'");
+api('schedule');
+check((int) q_val('SELECT duration_min FROM workout_schedule WHERE id = ?', [$r['id']]) === 55, 'upgrading fills in lengths for sessions already scheduled');
+q('DELETE FROM workout_schedule WHERE id = ?', [$r['id']]);
 
 /* Fixing or deleting a body measurement entry */
 api('measurements/save_many', ['date' => $yday, 'values' => ['waist' => 90.5, 'neck' => 40]]);

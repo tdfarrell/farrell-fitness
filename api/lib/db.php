@@ -599,7 +599,7 @@ function schema_sql(string $driver): array {
 }
 
 // Bump when the schema changes. Existing databases are brought up to date on the next request.
-const SCHEMA_VERSION = 15;
+const SCHEMA_VERSION = 16;
 
 /** Columns added after the first release: [table, column, type]. */
 function added_columns(): array {
@@ -623,6 +623,8 @@ function added_columns(): array {
         ['users', 'disabled', 'INT NOT NULL DEFAULT 0'],
         ['users', 'must_change_pw', 'INT NOT NULL DEFAULT 0'],
         ['users', 'last_seen_at', 'INT'],
+        // Version 16: how long a scheduled session takes, in minutes.
+        ['workout_schedule', 'duration_min', 'INT'],
         ['users', 'session_epoch', 'INT NOT NULL DEFAULT 0'],
         // Version 6: exercise type, planned sets in routines, session effort, and where cardio was done.
         ['exercises', 'kind', "VARCHAR(16) NOT NULL DEFAULT 'lift'"],
@@ -760,6 +762,12 @@ function migrate_data(PDO $pdo, int $from): void {
         if (function_exists('add_new_starter_exercises')) {
             foreach ($pdo->query('SELECT id FROM users')->fetchAll(PDO::FETCH_COLUMN) as $uid) add_new_starter_exercises((int) $uid, $pdo);
         }
+    }
+    if ($from < 16 && function_exists('schedule_default_minutes')) {
+        // Scheduled sessions get a length once, from your recent workouts or the routine's time.
+        $up = $pdo->prepare('UPDATE workout_schedule SET duration_min = ? WHERE id = ?');
+        foreach ($pdo->query('SELECT id, user_id, kind, ref_id FROM workout_schedule WHERE duration_min IS NULL')->fetchAll(PDO::FETCH_ASSOC) as $r)
+            $up->execute([schedule_default_minutes((int) $r['user_id'], $r['kind'], $r['ref_id'] === null ? null : (int) $r['ref_id'], $pdo), $r['id']]);
     }
 }
 

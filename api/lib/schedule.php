@@ -15,6 +15,7 @@ function schedule_row_out(array $r, array $names): array {
         'title' => $title ?: 'Workout', 'detail' => $r['detail'], 'repeat' => $r['repeat_kind'],
         'weekdays' => json_decode($r['weekdays'] ?? '[]', true) ?: [], 'every_n' => (int) $r['every_n'],
         'start_date' => $r['start_date'], 'end_date' => $r['end_date'], 'time' => $r['time'],
+        'duration_min' => isset($r['duration_min']) && $r['duration_min'] !== null ? (int) $r['duration_min'] : null,
         'remind_min' => $r['remind_min'] === null ? null : (int) $r['remind_min'],
         'warmup_id' => $r['warmup_id'] === null ? null : (int) $r['warmup_id'], 'cooldown_id' => $r['cooldown_id'] === null ? null : (int) $r['cooldown_id'],
         'exceptions' => (object) (json_decode($r['exceptions'] ?? '{}', true) ?: []),
@@ -76,7 +77,7 @@ function schedule_occurrences(array $rows, string $from, string $to, bool $withS
 function schedule_occ(array $s, string $date, ?string $time, ?string $movedFrom): array {
     return ['schedule_id' => $s['id'], 'date' => $date, 'time' => $time, 'moved_from' => $movedFrom, 'kind' => $s['kind'], 'title' => $s['title'],
         'detail' => $s['detail'], 'ref_id' => $s['ref_id'], 'activity' => $s['activity'], 'setting' => $s['setting'],
-        'warmup_id' => $s['warmup_id'], 'cooldown_id' => $s['cooldown_id'], 'remind_min' => $s['remind_min'], 'repeat' => $s['repeat'], 'done' => false, 'skipped' => false];
+        'warmup_id' => $s['warmup_id'], 'cooldown_id' => $s['cooldown_id'], 'remind_min' => $s['remind_min'], 'repeat' => $s['repeat'], 'duration_min' => $s['duration_min'], 'done' => false, 'skipped' => false];
 }
 
 /** Marks planned sessions done when something of that kind was logged that day (the matching one first).
@@ -162,6 +163,7 @@ function route_schedule_save(int $uid, string $m) {
         'start_date' => param('start_date') ? valid_date((string) param('start_date')) : today(),
         'end_date' => param('end_date') ? valid_date((string) param('end_date')) : null,
         'time' => preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $time) ? $time : null,
+        'duration_min' => is_numeric(param('duration_min')) ? (int) max(5, min(600, (int) param('duration_min'))) : schedule_default_minutes($uid, $kind, $ref),
         'remind_min' => $remind === null || $remind === '' ? null : (int) max(0, min(24 * 60, (int) $remind)),
         'warmup_id' => $kind === 'stretch' ? null : $stretchOk(param('warmup_id')),
         'cooldown_id' => $kind === 'stretch' ? null : $stretchOk(param('cooldown_id')),
@@ -175,6 +177,46 @@ function route_schedule_save(int $uid, string $m) {
         $id = db_insert('workout_schedule', $data + ['user_id' => $uid, 'exceptions' => '{}', 'created_at' => time()]);
     }
     return route_schedule($uid, $m) + ['id' => $id];
+}
+
+/**
+ * A sensible length for a new session, in minutes. Strength: the average of your last five logged workouts
+ * of that routine (by name), else 60. Stretching: the routine's own time. Cardio: 45.
+ */
+function schedule_default_minutes(int $uid, string $kind, ?int $ref, ?PDO $pdo = null): int {
+    $all = function (string $sql, array $args) use ($pdo) {
+        if (!$pdo) return q_all($sql, $args);
+        $st = $pdo->prepare($sql); $st->execute($args); return $st->fetchAll(PDO::FETCH_ASSOC);
+    };
+    if ($kind === 'strength' && $ref) {
+        $name = $all('SELECT name FROM routines WHERE id = ? AND user_id = ?', [$ref, $uid])[0]['name'] ?? null;
+        $mins = $name ? array_column($all('SELECT duration_min FROM workouts WHERE user_id = ? AND name = ? AND duration_min BETWEEN 5 AND 600 ORDER BY date DESC, id DESC LIMIT 5', [$uid, $name]), 'duration_min') : [];
+        return $mins ? (int) (round(array_sum($mins) / count($mins) / 5) * 5) : 60;
+    }
+    if ($kind === 'stretch' && $ref) {
+        $r = $all('SELECT items FROM stretch_routines WHERE id = ? AND user_id = ?', [$ref, $uid])[0] ?? null;
+        if (!$r) return 15;
+        $byId = [];
+        foreach ($all('SELECT id, hold_s, per_side FROM stretches WHERE user_id = ?', [$uid]) as $s) $byId[(int) $s['id']] = $s;
+        $sec = 0;
+        foreach ((json_decode($r['items'] ?? '[]', true) ?: []) as $it) {
+            $s = $byId[(int) ($it['stretch_id'] ?? 0)] ?? null;
+            if ($s) $sec += (int) ($it['hold_s'] ?? $s['hold_s']) * ($s['per_side'] ? 2 : 1) + 5;
+        }
+        return $sec ? max(5, (int) ceil($sec / 60)) : 15;
+    }
+    return 45;
+}
+
+/** Default lengths for the editor: {strength: {routine id: min}, stretch: {routine id: min}, cardio: min}. */
+function route_schedule_lengths(int $uid, string $m) {
+    $out = ['strength' => (object) [], 'stretch' => (object) [], 'cardio' => 45];
+    $s = []; $x = [];
+    foreach (q_all('SELECT id FROM routines WHERE user_id = ?', [$uid]) as $r) $s[(int) $r['id']] = schedule_default_minutes($uid, 'strength', (int) $r['id']);
+    foreach (q_all('SELECT id FROM stretch_routines WHERE user_id = ?', [$uid]) as $r) $x[(int) $r['id']] = schedule_default_minutes($uid, 'stretch', (int) $r['id']);
+    if ($s) $out['strength'] = $s;
+    if ($x) $out['stretch'] = $x;
+    return $out;
 }
 
 function route_schedule_delete(int $uid, string $m) {

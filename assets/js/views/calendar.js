@@ -84,7 +84,7 @@ export async function render(root) {
   /** The line under a session's name: its detail, how long it took, a move, or how often it repeats. */
   const subText = (it) => {
     const s = it.o ? rowOf(it.o.schedule_id) : null;
-    return [it.detail, it.st === 'done' ? (it.min ? `Done, ${it.min} min` : 'Done') : null, it.o?.moved_from ? `Moved from ${shortDate(it.o.moved_from).split(', ')[1]}` : null].filter(Boolean).join(', ')
+    return [it.st === 'done' ? (it.min ? `Done, ${it.min} min` : 'Done') : it.o?.duration_min ? `${it.o.duration_min} min` : null, it.detail, it.o?.moved_from ? `Moved from ${shortDate(it.o.moved_from).split(', ')[1]}` : null].filter(Boolean).join(', ')
       || (s ? repeatText(s) : 'Logged');
   };
 
@@ -94,7 +94,7 @@ export async function render(root) {
     const s = o ? rowOf(o.schedule_id) : null;
     const b = blockOn(data.blocks, it.date);
     const open = o && !o.done && !o.skipped && o.date >= today;
-    const when = [longDate(it.date), it.time ? clock(it.time) : null, s ? (s.repeat === 'once' ? 'once' : repeatText(s).replace(/^E/, 'e')) : null].filter(Boolean).join(' · ');
+    const when = [longDate(it.date), it.time ? clock(it.time) : null, it.st !== 'done' && o?.duration_min ? `${o.duration_min} min` : null, s ? (s.repeat === 'once' ? 'once' : repeatText(s).replace(/^E/, 'e')) : null].filter(Boolean).join(' · ');
     const extra = [it.detail, it.kind === 'strength' && b ? `${blockText(b)}${b.weight_pct ? `, weights ${b.weight_pct > 0 ? '+' : ''}${b.weight_pct}%` : ''}` : null,
       o?.moved_from ? `Moved from ${shortDate(o.moved_from)}` : null, it.st === 'done' && it.min ? `Done, ${it.min} min` : it.st === 'done' ? 'Done' : null,
       open && o.remind_min != null ? `Reminder ${o.remind_min ? `${o.remind_min} min before` : 'at the start time'}` : null].filter(Boolean).join('. ');

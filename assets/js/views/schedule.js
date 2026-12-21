@@ -89,7 +89,7 @@ export async function render(root) {
     h('span', { class: 'sched-bar', style: { background: color(s.kind) }, 'aria-hidden': 'true' }),
     h('span', { class: 'main' }, h('span', { class: 'title' }, `${s.title}${s.detail ? `, ${s.detail}` : ''}`), h('span', { class: 'small muted' }, sub)),
     icon('right', 18));
-  const subOf = (s) => [repeatText(s), s.kind === 'cardio' && s.setting ? SETTING_NAME[s.setting].toLowerCase() : null,
+  const subOf = (s) => [repeatText(s), s.duration_min ? `${s.duration_min} min` : null, s.kind === 'cardio' && s.setting ? SETTING_NAME[s.setting].toLowerCase() : null,
     s.warmup_id && stretchName[s.warmup_id] ? 'warm-up attached' : null, s.cooldown_id && stretchName[s.cooldown_id] ? 'cool-down attached' : null].filter(Boolean).join('. ').replace(/\. (\w)/g, (m, c) => `, ${c}`);
   const weeklyCount = (k) => rep.filter(s => s.kind === k && s.repeat === 'weekly').reduce((a, s) => a + s.weekdays.length / Math.max(1, s.every_n), 0);
   const lifts = weeklyCount('strength'), cardio = weeklyCount('cardio');
@@ -143,12 +143,23 @@ export function editSchedule(s, ctx, occ = null, preset = null) {
   let kind = d.kind, repeat = d.repeat, days = new Set(d.weekdays || []), activity = d.activity || 'Run', setting = d.setting || 'road';
   const body = h('form', { class: 'stack sched-form' });
   const opt = (v, l, sel) => h('option', { value: v, selected: sel }, l);
-  const refSel = h('select', { id: 'sc-ref' });
+  const refSel = h('select', { id: 'sc-ref', onchange: () => { if (s?.duration_min && +refSel.value !== s.ref_id) lenTouched = false; fillLength(); } });
   const actSel = h('select', { id: 'sc-act', onchange: () => { activity = actSel.value; setting = (SETTINGS[activity] || [])[0] ? (SETTINGS[activity].includes(setting) ? setting : 'road') : null; draw(); } }, ACTIVITIES.map(a => opt(a, a, a === activity)));
   const setSel = h('select', { id: 'sc-set', onchange: () => { setting = setSel.value; } });
   const detailIn = h('input', { id: 'sc-detail', value: d.detail || '', placeholder: 'e.g. 5 km, 30 min, intervals' });
   const everyIn = h('input', { id: 'sc-every', inputmode: 'numeric', value: d.every_n || 1, style: { width: '72px' } });
   const timeIn = h('input', { id: 'sc-time', type: 'time', value: d.time || '' });
+  // Length in minutes. New sessions (and a changed routine) fill it from your recent workouts or the routine's time
+  // until you type your own.
+  let lenTouched = !!s?.duration_min, lengths = null;
+  const lenIn = h('input', { id: 'sc-len', type: 'number', inputmode: 'numeric', min: 5, max: 600, step: 5, value: s?.duration_min ?? '', oninput: () => { lenTouched = true; } });
+  const lenField = h('label', { class: 'field', for: 'sc-len' }, 'Length', h('span', { class: 'len-in' }, lenIn, h('span', { class: 'muted' }, 'min')));
+  const fillLength = () => {
+    if (lenTouched || !lengths) return;
+    const ref = +refSel.value;
+    lenIn.value = kind === 'cardio' ? lengths.cardio : (lengths[kind]?.[ref] ?? (kind === 'strength' ? 60 : 15));
+  };
+  get('schedule/lengths').then(r => { lengths = r; fillLength(); }).catch(() => {});
   const startIn = h('input', { id: 'sc-start', type: 'date', value: d.start_date || todayISO() });
   const endIn = h('input', { id: 'sc-end', type: 'date', value: d.end_date || '', min: d.start_date || todayISO() });
   startIn.addEventListener('change', () => { endIn.min = startIn.value; });
@@ -166,7 +177,7 @@ export function editSchedule(s, ctx, occ = null, preset = null) {
   const attachFields = h('div', { class: 'grid-2' }, h('label', { class: 'field', for: 'sc-warm' }, 'Warm-up', warmSel), h('label', { class: 'field', for: 'sc-cool' }, 'Cool-down', coolSel));
 
   const draw = () => {
-    kindBox.replaceChildren(...['strength', 'cardio', 'stretch'].map(k => h('button', { type: 'button', role: 'radio', 'aria-checked': String(kind === k), onclick: () => { kind = k; draw(); } }, KIND_LABEL[k])));
+    kindBox.replaceChildren(...['strength', 'cardio', 'stretch'].map(k => h('button', { type: 'button', role: 'radio', 'aria-checked': String(kind === k), onclick: () => { if (kind !== k && s) lenTouched = false; kind = k; draw(); } }, KIND_LABEL[k])));
     const refs = kind === 'strength' ? ctx.routines : ctx.stretch;
     refField.firstChild.textContent = kind === 'stretch' ? 'Stretching routine' : 'Routine';
     if (kind !== 'cardio') refSel.replaceChildren(...refs.map(r => opt(r.id, r.name, r.id === (d.kind === kind ? d.ref_id : null))));
@@ -186,14 +197,15 @@ export function editSchedule(s, ctx, occ = null, preset = null) {
     everyField.querySelector('.every-unit').textContent = repeat === 'days' ? 'days' : everyIn.value === '1' ? 'week' : 'weeks';
     startIn.closest('label').firstChild.textContent = repeat === 'once' ? 'Date' : 'Starts';
     endField.hidden = repeat === 'once';
+    fillLength();
   };
   everyIn.addEventListener('input', draw);
 
   body.append(...[
     kindBox, refField, cardioFields, detailField,
     h('div', { class: 'field' }, h('span', null, 'Repeats'), repBox, dayBox, everyField),
-    h('div', { class: 'grid-2' }, h('label', { class: 'field', for: 'sc-time' }, 'Time', timeIn), h('label', { class: 'field', for: 'sc-start' }, 'Starts', startIn)),
-    endField,
+    h('div', { class: 'grid-2' }, h('label', { class: 'field', for: 'sc-time' }, 'Time', timeIn), lenField),
+    h('div', { class: 'grid-2' }, h('label', { class: 'field', for: 'sc-start' }, 'Starts', startIn), endField),
     attachFields,
     h('label', { class: 'field', for: 'sc-rem' }, 'Reminder', remSel),
     !ctx.routines.length && kind === 'strength' ? h('p', { class: 'note small' }, 'Save a routine on the Strength screen first, or schedule cardio or stretching.') : null,
@@ -211,6 +223,7 @@ export function editSchedule(s, ctx, occ = null, preset = null) {
     e.preventDefault();
     if (repeat === 'weekly' && !days.size) { toast('Pick at least one day', 'error'); return; }
     if (repeat !== 'once' && endIn.value && endIn.value < startIn.value) { toast('The end date must be on or after the start', 'error'); return; }
+    if (lenIn.value && (+lenIn.value < 5 || +lenIn.value > 600)) { toast('Length is 5 to 600 minutes', 'error'); return; }
     if (kind !== 'cardio' && !refSel.value) { toast(kind === 'stretch' ? 'Make a stretching routine first' : 'Choose a routine', 'error'); return; }
     try {
       await post('schedule/save', {
@@ -218,7 +231,7 @@ export function editSchedule(s, ctx, occ = null, preset = null) {
         ref_id: kind === 'cardio' ? null : +refSel.value, activity: kind === 'cardio' ? activity : null, setting: kind === 'cardio' ? setSel.value || null : null,
         title: kind === 'cardio' ? activity : null, detail: kind === 'cardio' ? detailIn.value.trim() || null : null,
         warmup_id: warmSel.value ? +warmSel.value : null, cooldown_id: coolSel.value ? +coolSel.value : null,
-        remind_min: remSel.value === '' ? null : +remSel.value,
+        remind_min: remSel.value === '' ? null : +remSel.value, duration_min: lenIn.value ? +lenIn.value : null,
       });
       sheet.close(); toast(s ? 'Schedule updated' : 'Added to the schedule'); ctx.onDone?.();
     } catch (err) { toast(err.message, 'error'); }

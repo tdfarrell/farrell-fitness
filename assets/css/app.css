@@ -1476,3 +1476,5 @@ body.logged-out .topbar { display: none !important; }
 .tc-step .main { display: flex; flex-direction: column; gap: 2px; }
 .tc-step .title { font-weight: 600; }
 .tc-step-n { width: 26px; height: 26px; border-radius: 13px; background: var(--deep); color: #fff; font-weight: 700; font-size: 13px; display: flex; align-items: center; justify-content: center; flex: none; }
+.len-in { display: flex; align-items: center; gap: 8px; }
+.len-in input { flex: 1; min-width: 0; }
