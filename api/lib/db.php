@@ -562,6 +562,16 @@ function schema_sql(string $driver): array {
             seen INT NOT NULL DEFAULT 0,
             UNIQUE (user_id, mkey)
         )",
+        // Added in schema version 15: the private calendar subscription link.
+        "calendar_feeds (
+            id $pk,
+            user_id INT NOT NULL UNIQUE,
+            token VARCHAR(64) NOT NULL UNIQUE,
+            options TEXT,
+            created_at INT NOT NULL,
+            last_used_at INT,
+            uses INT NOT NULL DEFAULT 0
+        )",
     ];
     $sql = array_map(fn($x) => "CREATE TABLE IF NOT EXISTS $x$tail", $t);
     $idx = [
@@ -589,7 +599,7 @@ function schema_sql(string $driver): array {
 }
 
 // Bump when the schema changes. Existing databases are brought up to date on the next request.
-const SCHEMA_VERSION = 14;
+const SCHEMA_VERSION = 15;
 
 /** Columns added after the first release: [table, column, type]. */
 function added_columns(): array {

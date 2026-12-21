@@ -882,6 +882,49 @@ check(count($occ) === 6 && max(array_column($occ, 'date')) <= '2026-01-25', 'no 
 [$st] = api('schedule/save', ['kind' => 'cardio', 'repeat' => 'weekly', 'weekdays' => [1], 'activity' => 'Run', 'start_date' => '2026-02-05', 'end_date' => '2026-02-01']);
 check($st === 400, 'an end date before the start is refused');
 
+/* Calendar view and the calendar subscription link */
+$future = date('Y-m-d', strtotime('+3 days'));
+[$st, $cs] = api('schedule/save', ['kind' => 'cardio', 'repeat' => 'weekly', 'weekdays' => [(int) date('w', strtotime("$future 12:00"))], 'activity' => 'Bike', 'title' => 'Zone 2 ride', 'detail' => '50 min, easy', 'start_date' => $today, 'time' => '07:00']);
+$calId = (int) q_val("SELECT id FROM workout_schedule WHERE user_id = 1 AND title = 'Zone 2 ride' ORDER BY id DESC LIMIT 1");
+api('schedule/exception', ['id' => $calId, 'date' => date('Y-m-d', strtotime("$future 12:00 +7 days")), 'action' => 'skip']);
+$extra = db_insert('workouts', ['user_id' => 1, 'date' => $yday, 'name' => 'Unplanned pump', 'duration_min' => 40, 'created_at' => time()]);
+[$st, $cal] = api('schedule', null, ['from' => $yday, 'to' => date('Y-m-d', strtotime('+20 days')), 'calendar' => 1]);
+$mine = array_values(array_filter($cal['occurrences'] ?? [], fn($o) => $o['schedule_id'] === $calId));
+check($st === 200 && count(array_filter($mine, fn($o) => $o['skipped'])) === 1 && count(array_filter($mine, fn($o) => !$o['skipped'])) >= 2, 'calendar mode keeps skipped dates, marked');
+check((bool) array_filter($cal['logged'] ?? [], fn($l) => $l['id'] === $extra && $l['kind'] === 'strength' && $l['min'] === 40), 'calendar mode lists what was logged without a plan');
+[, $plain] = api('schedule', null, ['from' => $yday, 'to' => date('Y-m-d', strtotime('+20 days'))]);
+check(!array_filter($plain['occurrences'], fn($o) => $o['skipped']) && !isset($plain['logged']), 'the normal schedule still leaves skipped dates out');
+[$st, $cl] = api('calendar/link');
+check($st === 200 && $cl['on'] === false && $cl['url'] === null, 'the calendar link starts off');
+[$st] = api('calendar/link/save', ['options' => ['cardio' => false]]);
+check($st === 400, 'options need the link on first');
+[$st, $cl] = api('calendar/link/save', ['on' => true]);
+check($st === 200 && $cl['on'] && preg_match('/r=calendar\/feed&t=[a-f0-9]{40}$/', $cl['url']), 'turning it on makes a private link');
+$tok = substr($cl['url'], -40);
+[$st, $ics, $type] = api('calendar/feed', null, ['t' => $tok], ['anonymous' => true, 'headers' => [], 'raw' => true]);
+check($st === 200 && str_starts_with((string) $type, 'text/calendar') && str_starts_with($ics, "BEGIN:VCALENDAR\r\n") && str_ends_with($ics, "END:VCALENDAR\r\n"), 'the feed is an iCalendar file, no sign-in needed');
+check(str_contains($ics, 'SUMMARY:Zone 2 ride\, 50 min\, easy') && str_contains($ics, 'DTSTART:' . gmdate('Ymd\THis\Z', strtotime("$future 07:00"))) && str_contains($ics, 'DTEND:' . gmdate('Ymd\THis\Z', strtotime("$future 07:50"))), 'planned sessions are in it with their time and length');
+check(!str_contains($ics, 'ff-s' . $calId . '-' . date('Ymd', strtotime("$future 12:00 +7 days"))), 'skipped dates are left out');
+check(str_contains($ics, 'SUMMARY:✓ Unplanned pump'), 'past workouts show as done');
+check(!array_filter(explode("\r\n", $ics), fn($l) => strlen($l) > 75), 'lines are folded at 75 octets');
+check(substr_count($ics, 'BEGIN:VEVENT') === substr_count($ics, 'END:VEVENT') && preg_match_all('/^UID:/m', $ics) === substr_count($ics, 'BEGIN:VEVENT'), 'every event has a UID');
+[$st, $cl] = api('calendar/link/save', ['options' => ['cardio' => false, 'past' => false]]);
+[, $ics2] = api('calendar/feed', null, ['t' => $tok], ['anonymous' => true, 'headers' => [], 'raw' => true]);
+check($cl['options']['cardio'] === false && !str_contains($ics2, 'Zone 2 ride') && !str_contains($ics2, 'Unplanned pump'), 'what goes in follows the options');
+[$st, $cl2] = api('calendar/link/reset', []);
+[$st1] = api('calendar/feed', null, ['t' => $tok], ['anonymous' => true, 'headers' => [], 'raw' => true]);
+[$st2] = api('calendar/feed', null, ['t' => substr($cl2['url'], -40)], ['anonymous' => true, 'headers' => [], 'raw' => true]);
+check($cl2['url'] !== $cl['url'] && $st1 === 404 && $st2 === 200 && $cl2['options']['cardio'] === false, 'a new link stops the old one and keeps the options');
+[$st, $cl3] = api('calendar/link/save', ['on' => false]);
+[$st3] = api('calendar/feed', null, ['t' => substr($cl2['url'], -40)], ['anonymous' => true, 'headers' => [], 'raw' => true]);
+check($cl3['on'] === false && $st3 === 404, 'turning it off stops the link');
+[$st4] = api('calendar/feed', null, ['t' => 'nope'], ['anonymous' => true, 'headers' => [], 'raw' => true]);
+check($st4 === 404, 'a made-up link finds nothing');
+q('DELETE FROM workouts WHERE id = ?', [$extra]);
+q('DELETE FROM workout_schedule WHERE id = ?', [$calId]);
+require_once __DIR__ . '/../api/lib/calendar.php';
+check(ics_text("a,b;c\nd\\") === 'a\,b\;c\nd\\\\' && ics_line(str_repeat('é', 50)) === substr(str_repeat('é', 37), 0) . "\r\n " . str_repeat('é', 13) . "\r\n", 'calendar text is escaped and folded on character edges');
+
 /* Fixing or deleting a body measurement entry */
 api('measurements/save_many', ['date' => $yday, 'values' => ['waist' => 90.5, 'neck' => 40]]);
 $wid = (int) q_val("SELECT id FROM measurements WHERE user_id = 1 AND kind = 'waist' AND date = ?", [$yday]);

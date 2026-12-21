@@ -44,6 +44,7 @@ export async function render(root, params) {
   if (['output', 'load', 'muscles', 'next', 'endurance', 'benchmark'].includes(a)) return (await import('./analytics.js')).render(root, a);
   if (a === 'stretch') return (await import('./stretch.js')).render(root, params.slice(1));
   if (a === 'schedule') return (await import('./schedule.js')).render(root);
+  if (a === 'calendar') return (await import('./calendar.js')).render(root);
   if (a === 'blocks') return (await import('./blocks.js')).render(root, params.slice(1));
   if (a === 'new') { const q = new URLSearchParams(location.hash.split('?')[1] || ''); return startWorkout(root, q.get('routine'), { noWarm: q.has('nowarm'), cooldown: q.get('cooldown') }); }
   if (a === 'active') return renderActive(root);

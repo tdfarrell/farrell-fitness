@@ -6,14 +6,14 @@ import { openQuickAddMenu } from './quickadd.js';
 
 const SCREENS = [
   ['Today', '#/today', 'today'], ['Food diary', '#/food/diary', 'food'], ['Food overview', '#/food', 'food'], ['Meal plans', '#/plans', 'plans'], ['Nutrients', '#/food/nutrients', 'drop'],
-  ['Training', '#/train', 'train'], ['Plan and schedule', '#/train/schedule', 'calendar'], ['Training blocks', '#/train/blocks', 'train'], ['Records', '#/train/records', 'trophy'],
+  ['Training', '#/train', 'train'], ['Plan and schedule', '#/train/schedule', 'calendar'], ['Calendar', '#/train/calendar', 'calendar'], ['Training blocks', '#/train/blocks', 'train'], ['Records', '#/train/records', 'trophy'],
   ['Output', '#/train/output', 'pulse'], ['Training load', '#/train/load', 'pulse'], ['Muscles', '#/train/muscles', 'train'], ['Stretching', '#/train/stretch', 'stretch'],
   ['Goals and challenges', '#/goals', 'target'], ['Challenges', '#/goals/challenges', 'target'], ['Passes', '#/goals/passes', 'lock'], ['Milestones', '#/milestones', 'trophy'],
   ['Weekly review', '#/review', 'report'], ['Monthly review', '#/review/month', 'report'], ['Yearly review', '#/review/year', 'report'], ['Insights', '#/insights', 'bulb'],
   ['Check-ins', '#/progress', 'progress'], ['Diet phases', '#/phases', 'phases'], ['Weight', '#/weight', 'weight'], ['Measurements and photos', '#/body', 'ruler'],
   ['Health', '#/health', 'health'], ['Blood pressure', '#/health/bp', 'health'], ['Labs', '#/health/labs', 'health'], ['Lab trends', '#/health/lab', 'health'],
   ['Doctor visit summary', '#/health/doctor', 'report'], ['Meds', '#/health/meds', 'pill'], ['Habits', '#/habits', 'habits'], ['Journal', '#/journal', 'journal'],
-  ['Settings', '#/settings', 'settings'], ['Reminders and sync', '#/settings/sync', 'bell'],
+  ['Settings', '#/settings', 'settings'], ['Reminders and sync', '#/settings/sync', 'bell'], ['Calendar sync (Google Calendar)', '#/settings/calendar', 'calendar'],
 ];
 const ACTIONS = [
   ['Log food', 'Opens the diary', () => { location.hash = '#/food/diary'; }, 'F'],
@@ -29,7 +29,7 @@ const ACTIONS = [
   }],
 ];
 const KEYS = [['/', 'Search everything'], ['N', 'Quick add'], ['F', 'Log food'], ['W', 'Start a workout'], ['B', 'Log weight'], ['[ or ]', 'Previous or next day'],
-  ['G then T', 'Go to Today'], ['G then D', 'Go to the diary'], ['G then G', 'Go to goals and challenges'], ['G then R', 'Go to reviews'], ['?', 'All shortcuts']];
+  ['G then T', 'Go to Today'], ['G then D', 'Go to the diary'], ['G then G', 'Go to goals and challenges'], ['G then R', 'Go to reviews'], ['G then C', 'Go to the calendar'], ['?', 'All shortcuts']];
 
 export function applyDesktopPrefs() {
   const d = state.settings?.desktop || {};
@@ -54,7 +54,7 @@ export function initDesktop() {
     const k = e.key;
     if (Date.now() - gAt < 1200) {
       gAt = 0;
-      const go = { t: '#/today', d: '#/food/diary', g: '#/goals', r: '#/review', p: '#/train/schedule', w: '#/weight', h: '#/health', s: '#/settings' }[k.toLowerCase()];
+      const go = { t: '#/today', d: '#/food/diary', g: '#/goals', r: '#/review', p: '#/train/schedule', c: '#/train/calendar', w: '#/weight', h: '#/health', s: '#/settings' }[k.toLowerCase()];
       if (go) { e.preventDefault(); location.hash = go; }
       return;
     }

@@ -27,6 +27,7 @@ require __DIR__ . '/lib/circuits.php';
 require __DIR__ . '/lib/blocks.php';
 require __DIR__ . '/lib/game.php';
 require __DIR__ . '/lib/review.php';
+require __DIR__ . '/lib/calendar.php';
 require __DIR__ . '/lib/output.php';
 require __DIR__ . '/lib/report.php';
 require __DIR__ . '/lib/nutrition.php';
@@ -52,6 +53,8 @@ try {
     // The scale Shortcut signs in with its own key instead of a session.
     if ($route === 'sync/scale') { json_out(route_sync_scale()); exit; }
     if ($route === 'sync/health') { json_out(route_sync_health()); exit; }
+    // The calendar subscription link: its secret is the key, so Google can fetch it without signing in.
+    if ($route === 'calendar/feed') { calendar_feed(); exit; }
 
     require_csrf_header();
 

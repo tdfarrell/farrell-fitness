@@ -238,7 +238,7 @@ export async function render(root) {
     ...recs.map(r => h('div', { class: 'kv' }, h('span', null, r.n), h('span', { style: { fontWeight: 600, whiteSpace: 'nowrap' } }, `${r.v}, ${shortDate(r.d).split(', ').slice(1).join(', ')}`)))) : null;
 
   root.replaceChildren(
-    pageHead('Strength and cardio', 'Train', [h('a', { class: 'btn sm', href: '#/train/schedule' }, 'Schedule'), h('a', { class: 'btn sm', href: '#/train/cardio/new' }, 'Log cardio'), h('a', { class: 'btn sm primary desk-only', href: '#/train/new' }, 'Empty workout')]),
+    pageHead('Strength and cardio', 'Train', [h('a', { class: 'btn sm', href: '#/train/calendar' }, 'Calendar'), h('a', { class: 'btn sm', href: '#/train/cardio/new' }, 'Log cardio'), h('a', { class: 'btn sm primary desk-only', href: '#/train/new' }, 'Empty workout')]),
     h('div', { class: 'stack' },
       trainSwitch('overview'),
       h('div', { class: 'row' },

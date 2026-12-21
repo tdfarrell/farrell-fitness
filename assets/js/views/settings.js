@@ -12,6 +12,7 @@ export async function render(root, params = []) {
   if (params[0] === 'sync') return (await import('./sync.js')).render(root);
   if (params[0] === 'rest') return (await import('./resttimer.js')).render(root);
   if (params[0] === 'bands') return (await import('./bands.js')).render(root);
+  if (params[0] === 'calendar') return (await import('./calsync.js')).render(root);
   await loadSummary(true);
   const s = structuredClone(state.settings);
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
@@ -187,6 +188,12 @@ export async function render(root, params = []) {
           h('span', { class: 'journal-ic', 'aria-hidden': 'true' }, icon('bell')),
           h('span', { style: { display: 'flex', flexDirection: 'column', gap: '2px' } }, h('span', { style: { fontWeight: 600 } }, 'Reminders and sync'),
             h('span', { class: 'small muted' }, 'Notifications, smart scale, backups'))),
+        icon('right', 20)),
+      h('a', { class: 'linkcard', href: '#/settings/calendar' },
+        h('span', { style: { display: 'flex', alignItems: 'center', gap: '14px' } },
+          h('span', { class: 'journal-ic', 'aria-hidden': 'true' }, icon('calendar')),
+          h('span', { style: { display: 'flex', flexDirection: 'column', gap: '2px' } }, h('span', { style: { fontWeight: 600 } }, 'Calendar sync'),
+            h('span', { class: 'small muted' }, 'Your training schedule in Google, Apple or Outlook'))),
         icon('right', 20)),
       h('a', { class: 'linkcard', href: '#/settings/rest' },
         h('span', { style: { display: 'flex', alignItems: 'center', gap: '14px' } },

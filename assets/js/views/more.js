@@ -54,6 +54,7 @@ export async function render(root) {
       ]),
       group('App', [
         summary.whoop.enabled ? row('#/whoop', 'whoop', 'WHOOP', summary.whoop.connected ? `Synced ${timeAgo(summary.whoop.last_sync_at)}` : 'Not connected') : null,
+        row('#/settings/calendar', 'calendar', 'Calendar sync', 'Your training schedule in Google Calendar'),
         row('#/settings/sync', 'bell', 'Reminders and sync', appleOn() && summary.health_sync_at ? `Apple Health synced ${timeAgo(summary.health_sync_at)}` : appleOn() ? 'Notifications, Apple Health, backups' : 'Notifications, smart scale, backups'),
         state.user?.is_admin ? row('#/users', 'users', 'Users', 'Add people and manage accounts') : null,
         row('#/settings', 'settings', 'Settings', 'Goals, units, account, data export'),

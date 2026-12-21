@@ -45,8 +45,9 @@ function schedule_on(array $s, string $date): bool {
     }
 }
 
-/** Every planned session between two dates, with skips and moves applied, sorted by date and time. */
-function schedule_occurrences(array $rows, string $from, string $to): array {
+/** Every planned session between two dates, with skips and moves applied, sorted by date and time.
+ *  With $withSkips, skipped dates stay in the list marked 'skipped' (the calendar shows them). */
+function schedule_occurrences(array $rows, string $from, string $to, bool $withSkips = false): array {
     $out = [];
     foreach ($rows as $s) {
         $ex = (array) $s['exceptions'];
@@ -54,7 +55,10 @@ function schedule_occurrences(array $rows, string $from, string $to): array {
         for ($d = max($from, $s['start_date']); $d <= $to; $d = date('Y-m-d', strtotime("$d 12:00 +1 day"))) {
             if (!schedule_on($s, $d)) continue;
             $e = $ex[$d] ?? null;
-            if ($e === 'skip' || (is_array($e) && !empty($e['skip']))) continue;
+            if ($e === 'skip' || (is_array($e) && !empty($e['skip']))) {
+                if ($withSkips) $out[] = ['skipped' => true] + schedule_occ($s, $d, $s['time'], null);
+                continue;
+            }
             if (is_array($e) && !empty($e['date'])) continue; // moved: added below on its new date
             $out[] = schedule_occ($s, $d, $s['time'], null);
         }
@@ -72,28 +76,40 @@ function schedule_occurrences(array $rows, string $from, string $to): array {
 function schedule_occ(array $s, string $date, ?string $time, ?string $movedFrom): array {
     return ['schedule_id' => $s['id'], 'date' => $date, 'time' => $time, 'moved_from' => $movedFrom, 'kind' => $s['kind'], 'title' => $s['title'],
         'detail' => $s['detail'], 'ref_id' => $s['ref_id'], 'activity' => $s['activity'], 'setting' => $s['setting'],
-        'warmup_id' => $s['warmup_id'], 'cooldown_id' => $s['cooldown_id'], 'remind_min' => $s['remind_min'], 'repeat' => $s['repeat'], 'done' => false];
+        'warmup_id' => $s['warmup_id'], 'cooldown_id' => $s['cooldown_id'], 'remind_min' => $s['remind_min'], 'repeat' => $s['repeat'], 'done' => false, 'skipped' => false];
 }
 
-/** Marks planned sessions done when something of that kind was logged that day (the matching one first). */
-function schedule_mark_done(int $uid, array $occ, string $from, string $to): array {
-    if (!$occ) return $occ;
+/** Marks planned sessions done when something of that kind was logged that day (the matching one first).
+ *  $left (optional) gets the logged sessions no plan claimed, for the calendar. */
+function schedule_mark_done(int $uid, array $occ, string $from, string $to, ?array &$left = null): array {
+    if (!$occ && func_num_args() < 5) return $occ;
     $logged = ['strength' => [], 'cardio' => [], 'stretch' => []];
-    foreach (q_all('SELECT id, date, name FROM workouts WHERE user_id = ? AND date BETWEEN ? AND ?', [$uid, $from, $to]) as $w) $logged['strength'][$w['date']][] = ['key' => $w['name'], 'used' => false];
-    foreach (cardio_sessions($uid, $from, $to) as $c) $logged['cardio'][$c['date']][] = ['key' => $c['activity'], 'used' => false];
-    foreach (q_all('SELECT date, routine_id FROM stretch_sessions WHERE user_id = ? AND date BETWEEN ? AND ?', [$uid, $from, $to]) as $x) $logged['stretch'][$x['date']][] = ['key' => (int) $x['routine_id'], 'used' => false];
+    foreach (q_all('SELECT id, date, name, duration_min FROM workouts WHERE user_id = ? AND date BETWEEN ? AND ?', [$uid, $from, $to]) as $w)
+        $logged['strength'][$w['date']][] = ['key' => $w['name'], 'used' => false, 'id' => (int) $w['id'], 'title' => $w['name'], 'time' => null,
+            'min' => $w['duration_min'] !== null ? (int) $w['duration_min'] : null];
+    foreach (cardio_sessions($uid, $from, $to) as $c)
+        $logged['cardio'][$c['date']][] = ['key' => $c['activity'], 'used' => false, 'id' => $c['id'] ?? null, 'title' => $c['activity'], 'time' => $c['start_time'] ?? null,
+            'min' => $c['duration_s'] ? (int) round($c['duration_s'] / 60) : null];
+    foreach (q_all('SELECT id, date, routine_id, name, duration_s FROM stretch_sessions WHERE user_id = ? AND date BETWEEN ? AND ?', [$uid, $from, $to]) as $x)
+        $logged['stretch'][$x['date']][] = ['key' => (int) $x['routine_id'], 'used' => false, 'id' => (int) $x['id'], 'title' => $x['name'], 'time' => null,
+            'min' => (int) round($x['duration_s'] / 60)];
     $keyOf = fn($o) => $o['kind'] === 'strength' ? $o['title'] : ($o['kind'] === 'cardio' ? $o['activity'] : $o['ref_id']);
     foreach ([true, false] as $exact) {
         foreach ($occ as &$o) {
-            if ($o['done']) continue;
+            if ($o['done'] || !empty($o['skipped'])) continue;
             foreach ($logged[$o['kind']][$o['date']] ?? [] as $i => $l) {
                 if ($l['used'] || ($exact && $l['key'] != $keyOf($o))) continue;
                 $logged[$o['kind']][$o['date']][$i]['used'] = true;
                 $o['done'] = true;
+                $o['logged'] = ['id' => $l['id'], 'min' => $l['min']];
                 break;
             }
         }
         unset($o);
+    }
+    $left = [];
+    foreach ($logged as $kind => $days) foreach ($days as $date => $list) foreach ($list as $l) {
+        if (!$l['used']) $left[] = ['kind' => $kind, 'date' => $date, 'id' => $l['id'], 'title' => $l['title'], 'time' => $l['time'], 'min' => $l['min']];
     }
     return $occ;
 }
@@ -109,8 +125,16 @@ function route_schedule(int $uid, string $m) {
     $to = param('to') ? valid_date((string) param('to')) : date('Y-m-d', strtotime(today() . ' 12:00 +28 days'));
     if ((strtotime($to) - strtotime($from)) / 86400 > 400) fail(400, 'Ask for a year or less');
     $rows = schedule_rows($uid);
-    $occ = schedule_mark_done($uid, schedule_occurrences($rows, $from, $to), $from, min($to, today()));
-    return ['schedule' => $rows, 'occurrences' => $occ, 'from' => $from, 'to' => $to];
+    if (!param('calendar')) {
+        $occ = schedule_mark_done($uid, schedule_occurrences($rows, $from, $to), $from, min($to, today()));
+        return ['schedule' => $rows, 'occurrences' => $occ, 'from' => $from, 'to' => $to];
+    }
+    // The calendar also wants skipped dates, what was logged without a plan, and block weeks.
+    $left = [];
+    $occ = $from <= today()
+        ? schedule_mark_done($uid, schedule_occurrences($rows, $from, $to, true), $from, min($to, today()), $left)
+        : schedule_occurrences($rows, $from, $to, true);
+    return ['schedule' => $rows, 'occurrences' => $occ, 'logged' => $left, 'blocks' => calendar_block_weeks($uid, $from, $to), 'from' => $from, 'to' => $to];
 }
 
 function route_schedule_save(int $uid, string $m) {

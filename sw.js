@@ -15,7 +15,7 @@ const PRECACHE = [
   'assets/js/views/body.js', 'assets/js/views/insights.js', 'assets/js/views/report.js', 'assets/js/views/projection.js', 'assets/js/views/sync.js',
   'assets/js/nutrients.js', 'assets/js/fill.js', 'assets/js/phases.js', 'assets/js/views/micros.js', 'assets/js/views/fillmacros.js',
   'assets/js/views/drinks.js', 'assets/js/views/phases.js', 'assets/js/views/users.js',
-  'assets/js/nav.js', 'assets/js/restalarm.js', 'assets/js/hold.js', 'assets/js/views/resttimer.js', 'assets/js/views/stretch.js', 'assets/js/views/schedule.js',
+  'assets/js/nav.js', 'assets/js/restalarm.js', 'assets/js/hold.js', 'assets/js/views/resttimer.js', 'assets/js/views/stretch.js', 'assets/js/views/schedule.js', 'assets/js/views/calendar.js', 'assets/js/views/calsync.js',
   'assets/js/daytime.js', 'assets/js/views/expenditure.js', 'assets/js/views/fueling.js',
   'assets/js/exmodel.js', 'assets/js/rounds.js', 'assets/js/views/roundtimer.js', 'assets/js/views/records.js', 'assets/js/views/bands.js',
   'assets/js/views/analytics.js', 'assets/js/views/processing.js', 'assets/js/views/circuit.js',

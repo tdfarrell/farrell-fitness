@@ -59,7 +59,7 @@ export function moveSheet(o, onDone) {
   });
 }
 
-function repeatText(s) {
+export function repeatText(s) {
   if (s.repeat === 'once') return `Once, ${shortDate(s.start_date)}`;
   const until = s.end_date ? `, until ${shortDate(s.end_date).split(', ').slice(1).join(', ')}` : '';
   if (s.repeat === 'days') return (s.every_n === 1 ? 'Every day' : `Every ${s.every_n} days`) + until;
@@ -123,7 +123,7 @@ export async function render(root) {
     h('div', { class: 'set-row-line' }, h('span', { class: 'main' }, h('span', { class: 'title' }, 'Default reminder'), h('span', { class: 'small muted' }, 'For new sessions. Change it per session')), remSel));
 
   root.replaceChildren(
-    pageHead('Training', 'Schedule', [h('button', { class: 'btn sm primary', onclick: () => editSchedule(null, ctx) }, icon('plus', 18), 'Add')]),
+    pageHead('Training', 'Schedule', [h('a', { class: 'btn sm', href: '#/train/calendar' }, icon('calendar', 18), 'Calendar'), h('button', { class: 'btn sm primary', onclick: () => editSchedule(null, ctx) }, icon('plus', 18), 'Add')]),
     h('div', { class: 'stack', style: { maxWidth: '720px' } }, repCard, onceCard,
       ended.length ? h('section', { class: 'card', 'aria-label': 'Ended', style: { gap: 0 } }, h('h2', null, 'Ended'),
         h('div', { class: 'list' }, ended.map(s => row(s, [s.repeat === 'weekly' ? s.weekdays.map(d => DOW[d]).join(' ') : `${s.every_n}d`, clock(s.time)], subOf(s))))) : null,
@@ -134,11 +134,12 @@ export async function render(root) {
 
 /**
  * Add or edit a scheduled session. `occ` (optional) is the date it was opened from, for "just this date".
+ * `preset` (new sessions only) fills in fields, such as the calendar's chosen day.
  * ctx: { routines, stretch, onDone }
  */
-export function editSchedule(s, ctx, occ = null) {
+export function editSchedule(s, ctx, occ = null, preset = null) {
   const d = s || { kind: 'strength', repeat: 'weekly', weekdays: [new Date().getDay()], every_n: 1, start_date: todayISO(), time: '06:00',
-    remind_min: state.settings.schedule?.remind_min ?? 30, activity: 'Run', setting: 'road' };
+    remind_min: state.settings.schedule?.remind_min ?? 30, activity: 'Run', setting: 'road', ...preset };
   let kind = d.kind, repeat = d.repeat, days = new Set(d.weekdays || []), activity = d.activity || 'Run', setting = d.setting || 'road';
   const body = h('form', { class: 'stack sched-form' });
   const opt = (v, l, sel) => h('option', { value: v, selected: sel }, l);
