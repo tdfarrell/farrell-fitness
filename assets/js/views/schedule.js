@@ -61,8 +61,9 @@ export function moveSheet(o, onDone) {
 
 function repeatText(s) {
   if (s.repeat === 'once') return `Once, ${shortDate(s.start_date)}`;
-  if (s.repeat === 'days') return s.every_n === 1 ? 'Every day' : `Every ${s.every_n} days`;
-  return s.every_n === 1 ? 'Every week' : `Every ${s.every_n} weeks`;
+  const until = s.end_date ? `, until ${shortDate(s.end_date).split(', ').slice(1).join(', ')}` : '';
+  if (s.repeat === 'days') return (s.every_n === 1 ? 'Every day' : `Every ${s.every_n} days`) + until;
+  return (s.every_n === 1 ? 'Every week' : `Every ${s.every_n} weeks`) + until;
 }
 
 /* ---------- the Schedule screen ---------- */
@@ -77,7 +78,8 @@ export async function render(root) {
   const stretchName = Object.fromEntries(st.routines.map(r => [r.id, r.name]));
   const color = (k) => (k === 'strength' ? 'var(--lift)' : k === 'cardio' ? 'var(--kcal)' : 'var(--green)');
 
-  const rep = data.schedule.filter(s => s.repeat !== 'once').sort((a, b) => {
+  const ended = data.schedule.filter(s => s.repeat !== 'once' && s.end_date && s.end_date < today);
+  const rep = data.schedule.filter(s => s.repeat !== 'once' && !(s.end_date && s.end_date < today)).sort((a, b) => {
     const da = a.repeat === 'weekly' ? (a.weekdays.map(d => (d + 6) % 7)[0] ?? 9) : 8, db = b.repeat === 'weekly' ? (b.weekdays.map(d => (d + 6) % 7)[0] ?? 9) : 8;
     return da - db || (a.time || '') .localeCompare(b.time || '');
   });
@@ -122,7 +124,10 @@ export async function render(root) {
 
   root.replaceChildren(
     pageHead('Training', 'Schedule', [h('button', { class: 'btn sm primary', onclick: () => editSchedule(null, ctx) }, icon('plus', 18), 'Add')]),
-    h('div', { class: 'stack', style: { maxWidth: '720px' } }, repCard, onceCard, changeCard, setCard));
+    h('div', { class: 'stack', style: { maxWidth: '720px' } }, repCard, onceCard,
+      ended.length ? h('section', { class: 'card', 'aria-label': 'Ended', style: { gap: 0 } }, h('h2', null, 'Ended'),
+        h('div', { class: 'list' }, ended.map(s => row(s, [s.repeat === 'weekly' ? s.weekdays.map(d => DOW[d]).join(' ') : `${s.every_n}d`, clock(s.time)], subOf(s))))) : null,
+      changeCard, setCard));
 }
 
 /* ---------- editor ---------- */
@@ -144,6 +149,9 @@ export function editSchedule(s, ctx, occ = null) {
   const everyIn = h('input', { id: 'sc-every', inputmode: 'numeric', value: d.every_n || 1, style: { width: '72px' } });
   const timeIn = h('input', { id: 'sc-time', type: 'time', value: d.time || '' });
   const startIn = h('input', { id: 'sc-start', type: 'date', value: d.start_date || todayISO() });
+  const endIn = h('input', { id: 'sc-end', type: 'date', value: d.end_date || '', min: d.start_date || todayISO() });
+  startIn.addEventListener('change', () => { endIn.min = startIn.value; });
+  const endField = h('label', { class: 'field', for: 'sc-end' }, 'Ends', endIn, h('span', { class: 'tiny muted' }, 'Optional. Leave blank to keep going.'));
   const warmSel = h('select', { id: 'sc-warm' }, opt('', 'None'), ctx.stretch.map(r => opt(r.id, r.name, r.id === d.warmup_id)));
   const coolSel = h('select', { id: 'sc-cool' }, opt('', 'None'), ctx.stretch.map(r => opt(r.id, r.name, r.id === d.cooldown_id)));
   const remSel = h('select', { id: 'sc-rem' }, REMIND.map(([v, l]) => opt(v ?? '', l, (d.remind_min ?? null) === v)));
@@ -176,6 +184,7 @@ export function editSchedule(s, ctx, occ = null) {
     everyField.hidden = repeat === 'once';
     everyField.querySelector('.every-unit').textContent = repeat === 'days' ? 'days' : everyIn.value === '1' ? 'week' : 'weeks';
     startIn.closest('label').firstChild.textContent = repeat === 'once' ? 'Date' : 'Starts';
+    endField.hidden = repeat === 'once';
   };
   everyIn.addEventListener('input', draw);
 
@@ -183,6 +192,7 @@ export function editSchedule(s, ctx, occ = null) {
     kindBox, refField, cardioFields, detailField,
     h('div', { class: 'field' }, h('span', null, 'Repeats'), repBox, dayBox, everyField),
     h('div', { class: 'grid-2' }, h('label', { class: 'field', for: 'sc-time' }, 'Time', timeIn), h('label', { class: 'field', for: 'sc-start' }, 'Starts', startIn)),
+    endField,
     attachFields,
     h('label', { class: 'field', for: 'sc-rem' }, 'Reminder', remSel),
     !ctx.routines.length && kind === 'strength' ? h('p', { class: 'note small' }, 'Save a routine on the Strength screen first, or schedule cardio or stretching.') : null,
@@ -199,10 +209,11 @@ export function editSchedule(s, ctx, occ = null) {
   body.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (repeat === 'weekly' && !days.size) { toast('Pick at least one day', 'error'); return; }
+    if (repeat !== 'once' && endIn.value && endIn.value < startIn.value) { toast('The end date must be on or after the start', 'error'); return; }
     if (kind !== 'cardio' && !refSel.value) { toast(kind === 'stretch' ? 'Make a stretching routine first' : 'Choose a routine', 'error'); return; }
     try {
       await post('schedule/save', {
-        id: s?.id, kind, repeat, weekdays: [...days], every_n: parseInt(everyIn.value, 10) || 1, start_date: startIn.value, time: timeIn.value || null,
+        id: s?.id, kind, repeat, weekdays: [...days], every_n: parseInt(everyIn.value, 10) || 1, start_date: startIn.value, end_date: repeat === 'once' ? null : endIn.value || null, time: timeIn.value || null,
         ref_id: kind === 'cardio' ? null : +refSel.value, activity: kind === 'cardio' ? activity : null, setting: kind === 'cardio' ? setSel.value || null : null,
         title: kind === 'cardio' ? activity : null, detail: kind === 'cardio' ? detailIn.value.trim() || null : null,
         warmup_id: warmSel.value ? +warmSel.value : null, cooldown_id: coolSel.value ? +coolSel.value : null,

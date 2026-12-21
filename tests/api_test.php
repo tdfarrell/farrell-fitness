@@ -872,6 +872,16 @@ check($st === 200 && is_array($rv['lifts']), 'a year review lists strength gains
 [$st] = api('review', null, ['from' => $today, 'to' => $yday]);
 check($st === 400, 'a review period must not end before it starts');
 
+/* Schedule end dates */
+[$st, $sc] = api('schedule/save', ['kind' => 'cardio', 'repeat' => 'weekly', 'weekdays' => [1, 3], 'activity' => 'Run', 'start_date' => '2026-01-05', 'end_date' => '2026-01-25']);
+check($st === 200, 'a schedule can have an end date');
+$row = q_one("SELECT end_date FROM workout_schedule WHERE user_id = 1 AND start_date = '2026-01-05' ORDER BY id DESC LIMIT 1");
+check(($row['end_date'] ?? null) === '2026-01-25', 'the end date is saved');
+$occ = schedule_occurrences(array_values(array_filter(schedule_rows(1), fn($r) => $r['start_date'] === '2026-01-05')), '2026-01-01', '2026-02-28');
+check(count($occ) === 6 && max(array_column($occ, 'date')) <= '2026-01-25', 'no sessions are planned after the end date');
+[$st] = api('schedule/save', ['kind' => 'cardio', 'repeat' => 'weekly', 'weekdays' => [1], 'activity' => 'Run', 'start_date' => '2026-02-05', 'end_date' => '2026-02-01']);
+check($st === 400, 'an end date before the start is refused');
+
 /* Fixing or deleting a body measurement entry */
 api('measurements/save_many', ['date' => $yday, 'values' => ['waist' => 90.5, 'neck' => 40]]);
 $wid = (int) q_val("SELECT id FROM measurements WHERE user_id = 1 AND kind = 'waist' AND date = ?", [$yday]);

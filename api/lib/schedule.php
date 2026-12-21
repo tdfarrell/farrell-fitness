@@ -142,6 +142,8 @@ function route_schedule_save(int $uid, string $m) {
         'warmup_id' => $kind === 'stretch' ? null : $stretchOk(param('warmup_id')),
         'cooldown_id' => $kind === 'stretch' ? null : $stretchOk(param('cooldown_id')),
     ];
+    if ($repeat === 'once') $data['end_date'] = null;
+    if ($data['end_date'] && $data['end_date'] < $data['start_date']) fail(400, 'The end date must be on or after the start');
     if ($id = (int) param('id', 0)) {
         if (!q_one('SELECT id FROM workout_schedule WHERE id = ? AND user_id = ?', [$id, $uid])) fail(404, 'Not found');
         db_update('workout_schedule', $data, ['id' => $id]);
