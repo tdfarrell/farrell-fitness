@@ -119,7 +119,7 @@ export async function renderExpenditure(root) {
           }),
           h('div', { class: 'kv', style: { borderTop: '1px solid var(--rule)', paddingTop: '10px' } }, h('span', { style: { fontWeight: 600 } }, 'Change in expenditure'),
             h('span', { class: 'num', style: { fontSize: '20px' } }, `${split.total >= 0 ? '+' : '−'}${fmt0(Math.abs(split.total))}`)),
-          h('p', { class: 'note small' }, "The estimate itself still comes from what you eat and how your weight moves. This split uses your watch's steps and your training log to explain it.")) : null,
+          h('p', { class: 'note small' }, "The estimate itself still comes from what you eat and how your weight moves. This split uses your tracked steps and your training log to explain it.")) : null,
         h('section', { class: 'card', 'aria-label': 'Step floor' },
           h('div', { class: 'card-head', style: { alignItems: 'center' } }, h('h2', null, 'Step floor for this phase'),
             avg7 != null ? h('span', { class: 'badge' + (slipping ? ' warn' : ' ok') }, slipping ? 'Slipping' : 'On track') : null),

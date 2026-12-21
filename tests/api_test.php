@@ -445,7 +445,8 @@ api('settings', ['rest_alarm' => ['notify' => true], 'rest_seconds' => 120]);
 
 /* reminder before a scheduled session */
 foreach (['stretch', 'schedule'] as $lib) require_once __DIR__ . "/../api/lib/$lib.php";
-$soon = time() + 20 * 60;
+// Stay within today, so the test passes late at night too.
+$soon = min(time() + 20 * 60, strtotime("today 23:59"));
 q('DELETE FROM workout_schedule WHERE user_id = 1');
 db_insert('workout_schedule', ['user_id' => 1, 'kind' => 'cardio', 'activity' => 'Row', 'title' => 'Row', 'detail' => '30 min', 'repeat_kind' => 'once', 'weekdays' => '[]', 'every_n' => 1,
     'start_date' => date('Y-m-d', $soon), 'time' => date('H:i', $soon), 'remind_min' => 30, 'exceptions' => '{}', 'created_at' => time()]);
@@ -654,6 +655,20 @@ check($st === 200 && ($rec['Box jump|Highest']['value']['v'] ?? 0) == 81 && ($re
     && ($rec['Sled push|Fastest 20 m, heaviest load']['value']['v'] ?? 0) === 21 && ($rec['Assisted pull-up|Least assistance for 8 reps']['value']['v'] ?? 0) == 20
     && isset($rec['Bench press|Best estimated max']) && ($rec['Boxing, heavy bag|Most 3-minute rounds']['value']['v'] ?? 0) === 6 && isset($rec['Rower|Most calories a minute']),
     'records of every kind: jump, band, sled, assisted, lift, rounds, machine');
+[$st, $r] = api('training/records', null, ['series' => 1]);
+$byKey = []; foreach ($r['records'] as $x) $byKey[$x['name'] . '|' . $x['what']] = $x;
+$keys = array_column($r['records'], 'key');
+check($st === 200 && count($keys) === count(array_unique($keys)) && !in_array(null, $keys, true), 'every record has its own key');
+$sp = $byKey['Sled push|Fastest 20 m, heaviest load'] ?? []; $ap = $byKey['Assisted pull-up|Least assistance for 8 reps'] ?? [];
+check(($sp['lower'] ?? false) && ($ap['lower'] ?? false) && !($byKey['Box jump|Highest']['lower'] ?? true), 'records where lower is better are marked');
+check(($byKey["Box jump|Highest"]["points"][0] ?? null) == [$yday, 81, null] && ($byKey['Boxing, heavy bag|Most 3-minute rounds']['points'][0][1] ?? 0) == 6
+    && ($byKey['Band face pull|Heaviest band, 15 reps']['points'][0][1] ?? 0) > 0, 'series: each session as a number, bands as their weight');
+[$st, $d] = api('training/record', null, ['key' => $byKey['Bench press|Best estimated max']['key'] ?? '']);
+check($st === 200 && array_column($d['measures'], 'id') === ['main', 'heaviest', 'reps', 'volume'] && $d['measures'][0]['label'] === 'Est. max', 'a lift opens with estimated max, heaviest, best reps and volume');
+[$st, $d] = api('training/record', null, ['key' => $byKey['Boxing, heavy bag|Most 3-minute rounds']['key'] ?? '']);
+check($st === 200 && array_column($d['measures'], 'label') === ['Rounds', 'Total time', 'Per week'] && $d['measures'][2]['agg'] === 'week_sum' && count($d['recent']) >= 1, 'rounds open with rounds, total time and per week');
+[$st] = api('training/record', null, ['key' => 'ex:999999:0']);
+check($st === 404, 'an unknown record key finds nothing');
 api('workouts/delete', ['id' => $hyb]);
 
 /* Output, training analytics, body and food measures */

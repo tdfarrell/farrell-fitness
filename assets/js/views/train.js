@@ -40,7 +40,7 @@ export async function render(root, params) {
     return renderCardio(root);
   }
   if (a === 'progress') return renderProgress(root);
-  if (a === 'records') return (await import('./records.js')).render(root);
+  if (a === 'records') return (await import('./records.js')).render(root, params.slice(1));
   if (['output', 'load', 'muscles', 'next', 'endurance', 'benchmark'].includes(a)) return (await import('./analytics.js')).render(root, a);
   if (a === 'stretch') return (await import('./stretch.js')).render(root, params.slice(1));
   if (a === 'schedule') return (await import('./schedule.js')).render(root);

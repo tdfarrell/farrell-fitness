@@ -11,7 +11,7 @@ export const KINDS = [
   ['check', 'Tick it off', 'You check it off yourself.'],
   ['minutes', 'Minutes', 'Enter minutes. Done when you reach the target.'],
   ['count', 'Count', 'Enter a number, such as glasses of water. Done at the target.'],
-  ['steps', 'Steps', 'Checks itself when your steps from WHOOP (or Apple Health) reach the target.'],
+  ['steps', 'Steps', 'Checks itself when your tracked steps reach the target.'],
   ['sleep', 'Sleep (WHOOP)', 'Checks itself when last night’s sleep reaches the target hours.'],
   ['weigh_in', 'Weigh in', 'Checks itself when you log a weight.'],
   ['meds', 'Meds and supplements', 'Checks itself when everything on your Health list is taken.'],
