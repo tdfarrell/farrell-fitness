@@ -1,6 +1,6 @@
 import { h, icon, fmt0, fmt1, signed, longDate, todayISO, recoveryColor, relDay, toast, timeAgo } from '../ui.js';
 import { get, post } from '../api.js';
-import { state, loadSummary, fmtW, wUnit, toDisplayW, whoopOn, appleOn, activitySource } from '../store.js';
+import { state, loadSummary, markStale, fmtW, wUnit, toDisplayW, whoopOn, appleOn, activitySource } from '../store.js';
 import { pageHead, calorieCard, whoopCard } from '../components.js';
 import { loadDaytime, stepFloor, stepAverage, hasHealth } from '../daytime.js';
 import { computeInsights } from './insights.js';
@@ -13,6 +13,7 @@ import { startHref, occTitle, clock } from './schedule.js';
 
 export async function render(root) {
   await loadSummary();
+  const fastMod = state.summary?.fasting?.used || state.summary?.celebrate?.length ? await import('./fasting.js') : null;
   const today = todayISO();
   const { summary, model, targets, checkin, settings } = state;
   const days = summary.days;
@@ -258,6 +259,8 @@ export async function render(root) {
       h('span', { class: 'small muted' }, `${days.slice(-8, -1).filter(d => d.entries > 0).length} of 7 days logged this week`)),
     icon('right', 20));
 
+  const fastCard = fastMod ? fastMod.todayCard(summary.fasting, () => { markStale(); render(root); }) : null;
+  if (fastMod && summary.celebrate?.length) fastMod.showCelebrations(summary.celebrate);
   root.replaceChildren(
     head,
     h('div', { class: 'stack' },
@@ -267,6 +270,7 @@ export async function render(root) {
       // With WHOOP on, recovery and sleep take the slot beside calories and Activity gets its own row.
       whoopOn() && activityCard ? h('div', { class: 'row' }, activityCard) : null,
       planCard,
+      fastCard,
       gameCard(game),
       insightCard,
       habitsCard || medsCard ? h('div', { class: 'row' }, habitsCard, medsCard) : null,

@@ -53,12 +53,14 @@ export function goalText(g, v) {
     case 'cardio_time': return fmtHold(Math.round(v));
     case 'circuit': return `${fmt0(v)} reps`;
     case 'habit_count': return `${fmt0(v)} days`;
+    case 'fast_count': return `${fmt0(v)} fast${Math.round(v) === 1 ? '' : 's'}`;
+    case 'fast_hours': case 'fast_longest': return `${fmt1(v).replace('.0', '')} h`;
     default: return String(Math.round(v * 100) / 100);
   }
 }
 const STATE = { ahead: ['Ahead', 'ok'], on_pace: ['On pace', 'ok'], behind: ['Behind', 'warn'], waiting: ['No data yet', ''], hit: ['Hit', 'ok'], missed: ['Missed', ''], ended: ['Ended', ''] };
-const goalIcon = { weight: 'weight', measurement: 'ruler', lift: 'train', circuit: 'timer', cardio_time: 'run', habit_count: 'habits', lab: 'health' };
-const chIcon = { workouts: 'train', cardio: 'run', steps_avg: 'flame', protein_days: 'food', fiber_days: 'food', calorie_days: 'food', sleep_nights: 'timer', habit_days: 'habits', logged_days: 'journal' };
+const goalIcon = { weight: 'weight', measurement: 'ruler', lift: 'train', circuit: 'timer', cardio_time: 'run', habit_count: 'habits', lab: 'health', fast_count: 'timer', fast_hours: 'timer', fast_longest: 'timer' };
+const chIcon = { workouts: 'train', cardio: 'run', steps_avg: 'flame', protein_days: 'food', fiber_days: 'food', calorie_days: 'food', sleep_nights: 'timer', habit_days: 'habits', logged_days: 'journal', fast_days: 'timer' };
 
 function tabs(cur) {
   return h('nav', { class: 'segmented big', 'aria-label': 'Goals or challenges' },
@@ -97,7 +99,8 @@ function goalsList(goals) {
       return h('a', { class: 'list-row goal-row', href: `#/goals/goal/${x.id}` },
         h('span', { class: 'goal-ic', 'aria-hidden': 'true' }, icon(goalIcon[x.metric] || 'target', 18)),
         h('div', { class: 'main' }, h('span', { class: 'title' }, `${x.name}`),
-          h('span', { class: 'small muted' }, `${goalText(x, x.current)} now · from ${goalText(x, x.start)} · by ${md(x.end_date)}`), bar(x.pct)),
+          h('span', { class: 'small muted' }, `${goalText(x, x.current)} now · ${x.metric === 'fast_count' || x.metric === 'fast_hours' ? `of ${goalText(x, x.target)}` : `from ${goalText(x, x.start)}`} · by ${md(x.end_date)}`),
+          x.reward ? h('span', { class: 'small' }, 'Reward: ', h('b', null, x.reward)) : null, bar(x.pct)),
         h('span', { class: 'tag ' + cls }, x.state === 'behind' ? 'Behind' : pace));
     })) : h('p', { class: 'note' }, 'No goals yet. A goal is one number with a date: your weight, waist, a lift, a run time.'),
     h('a', { class: 'btn', href: '#/goals/new/goal', style: { alignSelf: 'flex-start' } }, icon('plus', 16), 'Add a goal'),
@@ -207,6 +210,7 @@ async function renderGoal(root, id) {
         h('div', { class: 'card-head' }, h('h2', null, g.state === 'ahead' || g.state === 'behind' ? `${lbl} of pace by ${goalText(g, Math.abs(g.gap)).replace(/^-/, '')}` : lbl), h('span', { class: 'tag ' + cls }, lbl)),
         h('div', { style: { display: 'flex', alignItems: 'baseline', gap: '10px', flexWrap: 'wrap' } }, h('span', { class: 'num', style: { fontSize: '44px' } }, goalText(g, g.current)),
           h('span', { class: 'small muted' }, `target ${goalText(g, g.target)} · started at ${goalText(g, g.start)}`)),
+        g.reward ? h('p', { class: 'fast-reward', style: { margin: 0 } }, g.state === 'hit' ? 'You earned: ' : 'Reward: ', h('b', null, g.reward)) : null,
         bar(g.pct),
         pts.length ? chart({ n, w: 640, h: 220, lines: [{ values: pace, color: 'var(--dot)', dash: '5 5', width: 2 }, { values: actual, color: 'var(--primary)', endDot: true }], dots: [{ values: actual, color: 'var(--primary)' }],
           xLabels: [{ i: 0, text: md(g.start_date) }, { i: n - 1, text: md(g.end_date) }], yFormat: (v) => (g.metric === 'cardio_time' ? fmtHold(Math.round(v)) : fmt1(v)), label: `${g.name}: progress against the pace line` }) : h('p', { class: 'note' }, 'Log the measurement to see progress.'),
@@ -233,9 +237,10 @@ async function renderNew(root, kind, id) {
   for (const r of routines.routines) for (const b of r.blocks || []) if (b.cid && !circuits.some(c => c.cid === b.cid)) circuits.push({ cid: b.cid, name: b.name || r.name });
   const markers = [...new Set(labs.labs.map(l => l.marker))].sort();
   const checkHabits = (habits.all || []).filter(x => x.kind === 'check' && x.active);
-  const GOALS = [['weight', 'Weight'], ['measurement', 'Body measurement'], ['lift', 'A lift (e1RM)'], ['circuit', 'Circuit total'], ['cardio_time', 'Run, walk or bike time'], ['habit_count', 'Habit count'], ['lab', 'Lab value']];
+  const GOALS = [['weight', 'Weight'], ['measurement', 'Body measurement'], ['lift', 'A lift (e1RM)'], ['circuit', 'Circuit total'], ['cardio_time', 'Run, walk or bike time'], ['habit_count', 'Habit count'], ['lab', 'Lab value'],
+    ['fast_count', 'Number of fasts'], ['fast_hours', 'Fasting hours'], ['fast_longest', 'Longest fast']];
   const CHAL = [['workouts', 'Workouts'], ['cardio', 'Cardio sessions'], ['steps_avg', 'Steps average'], ['protein_days', 'Protein days'], ['fiber_days', 'Fiber days'], ['calorie_days', 'Calories on target'],
-    ['sleep_nights', 'Sleep nights'], ['habit_days', 'Habit days'], ['logged_days', 'Days logged']];
+    ['sleep_nights', 'Sleep nights'], ['habit_days', 'Habit days'], ['logged_days', 'Days logged'], ['fast_days', 'Fasting days']];
   let metric = existing?.metric || (kind === 'goal' ? 'weight' : 'workouts');
   const form = h('form', { class: 'stack', style: { maxWidth: '640px' } });
   const typeSw = existing ? null : h('div', { class: 'type-switch', role: 'radiogroup', 'aria-label': 'Type' },
@@ -266,6 +271,8 @@ async function renderNew(root, kind, id) {
       lift: () => `${exs.exercises.find(e => e.id === +v.ref?.value)?.name || 'Lift'} ${t || '…'} ${wUnit()}`, circuit: () => `${circuits.find(c => c.cid === v.ref?.value)?.name || 'Circuit'} ${t || '…'} reps`,
       cardio_time: () => `${(DISTS.find(d => String(d[0]) === v.dist?.value) || [, '1 mile'])[1]} under ${t || '…'}`, habit_count: () => `${checkHabits.find(x => x.id === +v.ref?.value)?.name || 'Habit'} ${t || '…'} days`,
       lab: () => `${v.ref?.value || 'Lab'} ${t || '…'}`,
+      fast_count: () => `${t || '…'} fasts of ${v.thr?.value || 16} h`, fast_hours: () => `${t || '…'} hours fasted`, fast_longest: () => `A ${t || '…'}-hour fast`,
+      fast_days: () => `Meet my fasting goal ${v.per?.value || 5} days a week`,
       workouts: () => `Lift ${v.per?.value || 4} times a week`, cardio: () => `Cardio ${v.per?.value || 2} times a week`, steps_avg: () => `Average ${fmt0(+v.thr?.value || 9000)} steps`,
       protein_days: () => `${v.thr?.value ? `${v.thr.value} g` : 'Protein target'} protein, ${v.per?.value || 5} days a week`, fiber_days: () => `${v.thr?.value || 30} g fiber, ${v.per?.value || 5} days a week`,
       calorie_days: () => `Calories on target, ${v.per?.value || 5} days a week`, sleep_nights: () => `Sleep ${v.thr?.value || 7}h+ ${v.per?.value || 5} nights a week`,
@@ -287,10 +294,13 @@ async function renderNew(root, kind, id) {
         lab('Distance', selI('dist', DISTS.map(([m, l]) => [m, l]), e?.threshold || 1609.34))));
       if (metric === 'habit_count') rows.push(checkHabits.length ? lab('Habit', selI('ref', checkHabits.map(x => [x.id, x.name]), e?.ref)) : h('p', { class: 'note' }, 'Add a tick-off habit first.'));
       if (metric === 'lab') rows.push(markers.length ? lab('Marker', selI('ref', markers.map(m => [m, m]), e?.ref)) : h('p', { class: 'note' }, 'Add lab results first.'));
-      const unit = metric === 'weight' || metric === 'lift' ? wUnit() : metric === 'measurement' ? '' : metric === 'cardio_time' ? 'm:ss' : metric === 'circuit' ? 'reps' : metric === 'habit_count' ? 'days' : '';
+      if (metric === 'fast_count') rows.push(lab('Each at least (hours)', inp('thr', e?.threshold ?? 16, { inputmode: 'decimal' }), 'Fasts that end from today count'));
+      const unit = metric === 'weight' || metric === 'lift' ? wUnit() : metric === 'measurement' ? '' : metric === 'cardio_time' ? 'm:ss' : metric === 'circuit' ? 'reps' : metric === 'habit_count' ? 'days'
+        : metric === 'fast_count' ? 'fasts' : metric.startsWith('fast_') ? 'hours' : '';
       const tval = e ? (metric === 'cardio_time' ? fmtHold(e.target) : +(shown(e, e.target)).toFixed(1)) : '';
       rows.push(h('div', { class: 'grid-2' }, lab(`Target${unit ? ` (${unit})` : ''}`, inp('target', tval, { inputmode: metric === 'cardio_time' ? 'text' : 'decimal', placeholder: metric === 'cardio_time' ? '7:59' : '' })),
-        lab('End date', inp('end', e?.end_date || addDays(today, 70), { type: 'date', min: addDays(today, 1) }))));
+        lab('End date', inp('end', e?.end_date || addDays(today, metric.startsWith('fast_') ? 35 : 70), { type: 'date', min: addDays(today, 1) }))));
+      rows.push(lab('Your reward (optional)', inp('reward', e?.reward || '', { maxlength: 120, placeholder: 'New lifting belt' }), 'Shown on the goal, and celebrated when you finish'));
     } else {
       if (metric === 'habit_days') rows.push(checkHabits.length ? lab('Habit', selI('ref', checkHabits.map(x => [x.id, x.name]), e?.ref)) : h('p', { class: 'note' }, 'Add a tick-off habit first.'));
       const thrLabel = { steps_avg: 'Average steps at least', protein_days: 'Protein at least (g)', fiber_days: 'Fiber at least (g)', sleep_nights: 'Sleep at least (hours)' }[metric];
@@ -321,6 +331,8 @@ async function renderNew(root, kind, id) {
     if (kind === 'goal') {
       body.ref = metric === 'cardio_time' ? v.act.value : v.ref?.value;
       if (metric === 'cardio_time') body.threshold = +v.dist.value;
+      if (metric === 'fast_count') body.threshold = +v.thr?.value || 16;
+      body.reward = v.reward?.value.trim() || '';
       body.target = stored(metric, body.ref, v.target?.value);
       body.end_date = v.end?.value;
       if (body.target == null || Number.isNaN(body.target)) { toast('Enter a target', 'error'); return; }

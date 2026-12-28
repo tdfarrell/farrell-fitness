@@ -562,6 +562,20 @@ function schema_sql(string $driver): array {
             seen INT NOT NULL DEFAULT 0,
             UNIQUE (user_id, mkey)
         )",
+        // Added in schema version 17: fasts, timed, scheduled or added by hand. end_at is null while one runs.
+        "fasts (
+            id $pk,
+            user_id INT NOT NULL,
+            start_at INT NOT NULL,
+            end_at INT,
+            target_min INT NOT NULL,
+            plan VARCHAR(16) NOT NULL,
+            source VARCHAR(10) NOT NULL,
+            sched_key VARCHAR(10),
+            note VARCHAR(200),
+            notified VARCHAR(40) NOT NULL DEFAULT '',
+            created_at INT NOT NULL
+        )",
         // Added in schema version 15: the private calendar subscription link.
         "calendar_feeds (
             id $pk,
@@ -599,7 +613,7 @@ function schema_sql(string $driver): array {
 }
 
 // Bump when the schema changes. Existing databases are brought up to date on the next request.
-const SCHEMA_VERSION = 16;
+const SCHEMA_VERSION = 17;
 
 /** Columns added after the first release: [table, column, type]. */
 function added_columns(): array {
@@ -625,6 +639,9 @@ function added_columns(): array {
         ['users', 'last_seen_at', 'INT'],
         // Version 16: how long a scheduled session takes, in minutes.
         ['workout_schedule', 'duration_min', 'INT'],
+        // Version 17: a goal's own reward, and whether its finish has been celebrated.
+        ['goals', 'reward', 'VARCHAR(120)'],
+        ['goals', 'celebrated', 'INT NOT NULL DEFAULT 0'],
         ['users', 'session_epoch', 'INT NOT NULL DEFAULT 0'],
         // Version 6: exercise type, planned sets in routines, session effort, and where cardio was done.
         ['exercises', 'kind', "VARCHAR(16) NOT NULL DEFAULT 'lift'"],
@@ -762,6 +779,10 @@ function migrate_data(PDO $pdo, int $from): void {
         if (function_exists('add_new_starter_exercises')) {
             foreach ($pdo->query('SELECT id FROM users')->fetchAll(PDO::FETCH_COLUMN) as $uid) add_new_starter_exercises((int) $uid, $pdo);
         }
+    }
+    if ($from < 17) {
+        // Goals finished before rewards existed don't get a finish sheet now.
+        $pdo->exec("UPDATE goals SET celebrated = 1 WHERE status != 'active'");
     }
     if ($from < 16 && function_exists('schedule_default_minutes')) {
         // Scheduled sessions get a length once, from your recent workouts or the routine's time.

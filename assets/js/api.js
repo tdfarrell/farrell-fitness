@@ -29,9 +29,15 @@ async function raw(route, { method = 'GET', body, query } = {}) {
 
 export function get(route, query) { return raw(route, { query }); }
 
+let fastingHook = null;
+/** Called with the running fast when food with calories was just logged (the server adds `fasting_prompt`). */
+export function onFastingPrompt(fn) { fastingHook = fn; }
+
 export async function post(route, body = {}) {
   try {
-    return await raw(route, { method: 'POST', body });
+    const r = await raw(route, { method: 'POST', body });
+    if (r?.fasting_prompt && fastingHook) setTimeout(() => fastingHook(r.fasting_prompt), 0);
+    return r;
   } catch (e) {
     if (!(e instanceof ApiError) && QUEUEABLE.has(route)) {
       queue(route, body);

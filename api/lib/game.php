@@ -8,8 +8,8 @@
 // A missed week uses a saved pass if there is one (never two weeks in a row). With no pass, the streak pauses; making the
 // next week count repairs it (a comeback). Two missed weeks in a row end it.
 
-const GOAL_METRICS = ['weight', 'measurement', 'lift', 'circuit', 'cardio_time', 'habit_count', 'lab'];
-const CHALLENGE_METRICS = ['workouts', 'cardio', 'steps_avg', 'protein_days', 'fiber_days', 'calorie_days', 'sleep_nights', 'habit_days', 'logged_days'];
+const GOAL_METRICS = ['weight', 'measurement', 'lift', 'circuit', 'cardio_time', 'habit_count', 'lab', 'fast_count', 'fast_hours', 'fast_longest'];
+const CHALLENGE_METRICS = ['workouts', 'cardio', 'steps_avg', 'protein_days', 'fiber_days', 'calorie_days', 'sleep_nights', 'habit_days', 'logged_days', 'fast_days'];
 const PASS_CAP = 2;
 
 function game_today(): string { return today(); }
@@ -20,7 +20,7 @@ function goal_row_out(array $r): array {
         'start_value' => $r['start_value'] === null ? null : (float) $r['start_value'], 'target' => $r['target'] === null ? null : (float) $r['target'],
         'threshold' => $r['threshold'] === null ? null : (float) $r['threshold'], 'per_week' => $r['per_week'] === null ? null : (float) $r['per_week'],
         'start_date' => $r['start_date'], 'end_date' => $r['end_date'], 'counts' => (bool) $r['counts'], 'show_today' => (bool) $r['show_today'],
-        'status' => $r['status'], 'finished_on' => $r['finished_on'], 'sort' => (int) $r['sort']];
+        'status' => $r['status'], 'finished_on' => $r['finished_on'], 'sort' => (int) $r['sort'], 'reward' => $r['reward'] ?? null];
 }
 
 /* ---------------- current values for goals ---------------- */
@@ -73,6 +73,14 @@ function goal_value(int $uid, array $g, ?string $on = null): ?float {
         case 'lab':
             $v = q_val('SELECT value FROM labs WHERE user_id = ? AND marker = ? AND date <= ? ORDER BY date DESC LIMIT 1', [$uid, (string) $g['ref'], $on]);
             return $v === null || $v === false ? null : (float) $v;
+        case 'fast_count': case 'fast_hours': case 'fast_longest':
+            // Fasts that ended from the goal's start through $on. Count: those at least threshold hours (16 by default).
+            $from = strtotime($g['start_date'] . ' 00:00'); $to = strtotime("$on 23:59:59");
+            $mins = array_map(fn($r) => ((int) $r['end_at'] - (int) $r['start_at']) / 60,
+                q_all("SELECT start_at, end_at FROM fasts WHERE user_id = ? AND source != 'void' AND end_at IS NOT NULL AND end_at BETWEEN ? AND ?", [$uid, $from, $to]));
+            if ($g['metric'] === 'fast_count') { $need = (float) ($g['threshold'] ?: 16) * 60; return (float) count(array_filter($mins, fn($m) => $m >= $need)); }
+            if ($g['metric'] === 'fast_hours') return round(array_sum($mins) / 60, 1);
+            return $mins ? round(max($mins) / 60, 1) : 0.0;
     }
     return null;
 }
@@ -180,6 +188,13 @@ function challenge_week(int $uid, array $c, array $wd, array $s, string $today):
             $unit = 'days'; break;
         case 'logged_days':
             $val = count(array_filter($wd['diary'], fn($x) => $x['n'] > 0)); $unit = 'days'; break;
+        case 'fast_days':
+            // Days this week with a fast that met its goal, counted on the day it ended.
+            $days = [];
+            foreach (q_all("SELECT start_at, end_at, target_min FROM fasts WHERE user_id = ? AND source != 'void' AND end_at BETWEEN ? AND ?",
+                [$uid, strtotime($wd['ws'] . ' 00:00'), strtotime($wd['we'] . ' 23:59:59')]) as $r)
+                if (((int) $r['end_at'] - (int) $r['start_at']) / 60 >= (int) $r['target_min']) $days[date('Y-m-d', (int) $r['end_at'])] = true;
+            $val = count($days); $unit = 'days'; break;
     }
     return ['value' => $val, 'needed' => $need, 'met' => $val >= $need, 'unit' => $unit, 'possible' => $val >= $need || $val + $open >= $need, 'days_left' => $open];
 }
@@ -331,6 +346,11 @@ function milestone_defs(int $uid, array $game): array {
     foreach ([30, 100] as $n) $add("fiber_$n", "$n days of 30 g fiber", 'Food', 'food', $fiber, $n);
     $circuits = (int) q_val("SELECT COUNT(*) FROM workouts WHERE user_id = ? AND blocks LIKE '%\"cid\"%'", [$uid]);
     foreach ([1, 10, 50] as $n) $add("circuits_$n", $n === 1 ? 'First circuit' : "$n circuits", 'Strength', 'train', $circuits, $n);
+    $fasts = (int) q_val("SELECT COUNT(*) FROM fasts WHERE user_id = ? AND source != 'void' AND end_at IS NOT NULL AND end_at - start_at >= target_min * 60", [$uid]);
+    foreach ([1, 10, 50, 100] as $n) $add("fasts_$n", $n === 1 ? 'First fast at goal' : "$n fasts at goal", 'Fasting', 'timer', $fasts, $n);
+    // Each finished fasting goal is a badge of its own.
+    foreach (q_all("SELECT id, name, reward, finished_on FROM goals WHERE user_id = ? AND kind = 'goal' AND status = 'hit' AND metric LIKE 'fast_%'", [$uid]) as $fg)
+        $add("fastgoal_{$fg['id']}", $fg['name'], 'Fasting', 'timer', 1, 1, $fg['reward'] ? "Reward: {$fg['reward']}" : '');
     $hit = (int) q_val("SELECT COUNT(*) FROM goals WHERE user_id = ? AND kind = 'goal' AND status = 'hit'", [$uid]);
     foreach ([1, 5, 10] as $n) $add("goals_$n", $n === 1 ? 'First goal hit' : "$n goals hit", 'Consistency', 'target', $hit, $n);
     // Weigh-in streak: days in a row up to today (or yesterday).
@@ -400,6 +420,7 @@ function route_game_save(int $uid, string $m) {
         'threshold' => opt_num('threshold'), 'per_week' => $kind === 'challenge' ? max(1, min(7, (float) param('per_week', 1))) : null,
         'counts' => $kind === 'challenge' ? (param('counts', true) ? 1 : 0) : 0,
         'show_today' => param('show_today', true) ? 1 : 0,
+        'reward' => param('reward') !== null ? (mb_substr(trim((string) param('reward')), 0, 120) ?: null) : null,
     ];
     if ($kind === 'goal') {
         $data['target'] = req_num('target');
@@ -418,7 +439,7 @@ function route_game_save(int $uid, string $m) {
         db_update('goals', $data, ['id' => $id]);
     } else {
         if ($kind === 'challenge' && (int) q_val("SELECT COUNT(*) FROM goals WHERE user_id = ? AND kind = 'challenge' AND status = 'active'", [$uid]) >= 6) fail(400, 'Up to 6 challenges at a time');
-        if ($kind === 'goal' && $data['start_value'] === null) $data['start_value'] = goal_value($uid, $data + ['id' => 0], $data['start_date']);
+        if ($kind === 'goal' && $data['start_value'] === null) $data['start_value'] = str_starts_with($metric, 'fast_') ? 0.0 : goal_value($uid, $data + ['id' => 0], $data['start_date']);
         $id = db_insert('goals', $data + ['user_id' => $uid, 'status' => 'active', 'sort' => (int) q_val('SELECT COALESCE(MAX(sort), 0) + 1 FROM goals WHERE user_id = ?', [$uid]), 'created_at' => time()]);
     }
     return ['id' => $id] + route_game($uid, 'GET');

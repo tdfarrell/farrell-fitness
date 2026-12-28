@@ -5,7 +5,7 @@ import { state, markStale } from './store.js';
 import { openQuickAddMenu } from './quickadd.js';
 
 const SCREENS = [
-  ['Today', '#/today', 'today'], ['Food diary', '#/food/diary', 'food'], ['Food overview', '#/food', 'food'], ['Meal plans', '#/plans', 'plans'], ['Nutrients', '#/food/nutrients', 'drop'],
+  ['Today', '#/today', 'today'], ['Food diary', '#/food/diary', 'food'], ['Food overview', '#/food', 'food'], ['Meal plans', '#/plans', 'plans'], ['Nutrients', '#/food/nutrients', 'drop'], ['Fasting', '#/food/fasting', 'timer'], ['Fasting schedule', '#/food/fasting/settings', 'timer'],
   ['Training', '#/train', 'train'], ['Plan and schedule', '#/train/schedule', 'calendar'], ['Calendar', '#/train/calendar', 'calendar'], ['Training blocks', '#/train/blocks', 'train'], ['Records', '#/train/records', 'trophy'],
   ['Output', '#/train/output', 'pulse'], ['Training load', '#/train/load', 'pulse'], ['Muscles', '#/train/muscles', 'train'], ['Stretching', '#/train/stretch', 'stretch'],
   ['Goals and challenges', '#/goals', 'target'], ['Challenges', '#/goals/challenges', 'target'], ['Passes', '#/goals/passes', 'lock'], ['Milestones', '#/milestones', 'trophy'],

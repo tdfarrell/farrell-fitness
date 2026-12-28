@@ -41,6 +41,7 @@ export async function render(root) {
       group('Daily', [
         row('#/habits', 'habits', 'Habits', done != null ? `${done} of ${hb.habits.length} done today` : 'Daily checklist'),
         row('#/journal', 'journal', 'Journal', lastJ ? `Last entry ${relDayLc(lastJ.date)}` : 'Write your first entry'),
+        row('#/food/fasting', 'timer', 'Fasting', 'Timer, schedule and past fasts'),
         row('#/plans', 'plans', 'Meal plans', pl ? `${pl.plans.length} saved plan${pl.plans.length === 1 ? '' : 's'}` : 'Plan a day of food'),
       ]),
       group('Progress', [

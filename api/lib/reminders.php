@@ -137,6 +137,8 @@ function run_reminders_for(int $uid, int $now): array {
         schedule_reminders($uid, $now, $send, fn($key) => reminder_mark($uid, $key, $date));
     }
 
+    if (function_exists('fasting_reminders')) fasting_reminders($uid, $now, $send, fn($key) => reminder_mark($uid, $key, $date), fn($key) => reminder_sent($uid, $key, $date));
+
     if (!empty($s['game']['on']) && function_exists('game_reminders')) game_reminders($uid, $s, $now, $isDue, $send, fn($key) => reminder_mark($uid, $key, $date));
     return $sent;
 }

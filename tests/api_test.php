@@ -997,6 +997,96 @@ api('schedule');
 check((int) q_val('SELECT duration_min FROM workout_schedule WHERE id = ?', [$r['id']]) === 55, 'upgrading fills in lengths for sessions already scheduled');
 q('DELETE FROM workout_schedule WHERE id = ?', [$r['id']]);
 
+/* Fasting */
+require_once __DIR__ . '/../api/lib/fasting.php';
+q('DELETE FROM fasts WHERE user_id = 1');
+$now = time();
+[$st, $fz] = api('fasting');
+check($st === 200 && $fz['current'] === null && $fz['settings']['plan'] === '16:8' && count($fz['days']) === 7, 'fasting starts empty with the 16:8 plan');
+[$st, $r] = api('fasting/start', ['plan' => '18:6', 'start_at' => $now - 3 * 3600]);
+check($st === 200 && $r['fast']['open'] && $r['fast']['target_min'] === 1080 && abs($r['fast']['minutes'] - 180) <= 1, 'start a fast earlier, on a preset');
+[$st] = api('fasting/start', []);
+check($st === 400, 'only one fast runs at a time');
+[, $fz] = api('fasting');
+check($fz['settings']['plan'] === '18:6' && $fz['current']['id'] === $r['fast']['id'], 'starting a plan makes it the usual one');
+// Food with calories while fasting asks; black coffee doesn't.
+[$st, $d] = api('diary/add', ['date' => $today, 'meal' => 'Breakfast', 'quick' => ['name' => 'Black coffee', 'kcal' => 2]]);
+check($st === 200 && !isset($d['fasting_prompt']), 'a 2 kcal coffee doesn’t ask to end the fast');
+[$st, $d] = api('diary/add', ['date' => $today, 'meal' => 'Breakfast', 'quick' => ['name' => 'Eggs', 'kcal' => 210]]);
+check($st === 200 && ($d['fasting_prompt']['id'] ?? 0) === $r['fast']['id'] && $d['fasting_prompt']['kcal'] == 210, 'logging food while fasting asks whether to end it');
+[$st, $d] = api('diary/add', ['date' => $yday, 'meal' => 'Breakfast', 'quick' => ['name' => 'Late entry', 'kcal' => 300]]);
+check(!isset($d['fasting_prompt']), 'food for another day doesn’t ask');
+q("DELETE FROM diary_entries WHERE user_id = 1 AND name IN ('Black coffee', 'Eggs', 'Late entry')");
+[$st, $e] = api('fasting/end', ['end_at' => $now - 3 * 3600 - 60]);
+check($st === 400, 'a fast can’t end before it started');
+[$st, $e] = api('fasting/end', []);
+check($st === 200 && !$e['fast']['open'] && !$e['fast']['met'] && is_array($e['goals_done']), 'end a fast early: saved, short of its goal');
+// Past fasts by hand, overlap and edits.
+$s1 = strtotime("$yday 20:00") - 86400; $e1 = $s1 + 17 * 3600;
+[$st, $p] = api('fasting/save', ['start_at' => $s1, 'end_at' => $e1, 'plan' => '16:8', 'note' => 'Travel day']);
+check($st === 200 && $p['fast']['source'] === 'manual' && $p['fast']['minutes'] === 1020 && $p['fast']['met'] && $p['fast']['note'] === 'Travel day', 'add a past fast with start and end');
+[$st] = api('fasting/save', ['start_at' => $s1 + 3600, 'end_at' => $e1 + 3600, 'plan' => '16:8']);
+check($st === 400, 'past fasts can’t overlap');
+[$st] = api('fasting/save', ['start_at' => $now - 3600, 'end_at' => $now + 7200, 'plan' => '16:8']);
+check($st === 400, 'a past fast can’t end in the future');
+[$st, $p2] = api('fasting/save', ['id' => $p['fast']['id'], 'start_at' => $s1, 'end_at' => $e1 - 2 * 3600]);
+check($st === 200 && $p2['fast']['minutes'] === 900 && !$p2['fast']['met'], 'change a past fast');
+[$st, $cu] = api('fasting/save', ['start_at' => $s1 - 2 * 86400, 'end_at' => $s1 - 2 * 86400 + 25 * 3600, 'plan' => 'custom', 'target_min' => 1440]);
+check($st === 200 && $cu['fast']['plan'] === 'custom' && $cu['fast']['target_min'] === 1440 && $cu['fast']['met'], 'a custom-length fast');
+[$st, $dl] = api('fasting/delete', ['id' => $cu['fast']['id']]);
+[$st2, $rs] = api('fasting/restore', $dl['deleted']);
+check($st === 200 && $st2 === 200 && $rs['fast']['minutes'] === 1500, 'delete a fast, and undo');
+// Schedule: starts on its own at the scheduled time, ends at its goal, and doesn't restart once ended.
+$startHm = date('H:i', $now - 2 * 3600);
+$endHm = date('H:i', $now + 6 * 3600);
+q('DELETE FROM fasts WHERE user_id = 1 AND start_at > ?', [$now - 6 * 3600]);
+q('UPDATE diary_entries SET created_at = created_at - 86400 WHERE user_id = 1 AND created_at > ?', [$now - 6 * 3600]); // food since the start would hold the schedule back
+[$st] = api('settings', ['fasting' => ['schedule' => ['on' => true, 'start' => $startHm, 'end' => $endHm, 'days' => [0, 1, 2, 3, 4, 5, 6]]]]);
+[, $fz] = api('fasting');
+$schedStart = strtotime(date('Y-m-d', $now - 2 * 3600) . " $startHm");
+check(($fz['current']['source'] ?? '') === 'schedule' && $fz['current']['start_at'] === $schedStart && $fz['current']['target_min'] === 480, 'the schedule starts a fast at its start time');
+api('fasting/end', []);
+[, $fz] = api('fasting');
+check($fz['current'] === null, 'a scheduled fast you ended doesn’t start again');
+fasting_tick(1, $now + 9 * 3600);
+check((int) q_val("SELECT COUNT(*) FROM fasts WHERE user_id = 1 AND end_at IS NULL") === 0, 'nothing left running past the schedule');
+q("DELETE FROM fasts WHERE user_id = 1 AND sched_key IS NOT NULL");
+fasting_tick(1, $now);
+fasting_tick(1, $schedStart + 480 * 60 + 60);
+$auto = q_one("SELECT * FROM fasts WHERE user_id = 1 AND source = 'schedule' ORDER BY id DESC LIMIT 1");
+check($auto && (int) $auto['end_at'] === $schedStart + 480 * 60, 'a scheduled fast ends on its own at its goal');
+api('settings', ['fasting' => ['schedule' => ['on' => false]]]);
+// Notifications: the goal once.
+q('DELETE FROM fasts WHERE user_id = 1');
+db_insert('fasts', ['user_id' => 1, 'start_at' => $now - 16 * 3600 - 300, 'end_at' => null, 'target_min' => 960, 'plan' => '16:8', 'source' => 'timer', 'notified' => 'half', 'created_at' => $now]);
+$pushed = [];
+fasting_reminders(1, $now, function ($k, $msg) use (&$pushed) { $pushed[] = $k; }, fn($k) => null, fn($k) => false);
+fasting_reminders(1, $now + 60, function ($k, $msg) use (&$pushed) { $pushed[] = $k; }, fn($k) => null, fn($k) => false);
+check(count(array_filter($pushed, fn($k) => str_starts_with($k, 'fast_goal:'))) === 1, 'a notification when the fast reaches its goal, once');
+// Goals, challenge and reward.
+q('DELETE FROM fasts WHERE user_id = 1');
+for ($i = 1; $i <= 3; $i++) db_insert('fasts', ['user_id' => 1, 'start_at' => $now - $i * 86400 - 17 * 3600, 'end_at' => $now - $i * 86400, 'target_min' => 960, 'plan' => '16:8', 'source' => 'manual', 'notified' => 'goal,half', 'created_at' => $now]);
+[$st, $g] = api('game/save', ['kind' => 'goal', 'metric' => 'fast_count', 'threshold' => 16, 'target' => 4, 'name' => '4 fasts of 16 h', 'reward' => 'New lifting belt',
+    'start_date' => date('Y-m-d', $now - 5 * 86400), 'end_date' => date('Y-m-d', $now + 20 * 86400)]);
+$fg = array_values(array_filter($g['goals'] ?? [], fn($x) => $x['id'] === $g['id']))[0] ?? null;
+check($st === 200 && $fg && $fg['reward'] === 'New lifting belt' && $fg['current'] == 3 && $fg['start'] == 0, 'a fasting goal counts fasts at the length, with its reward');
+[$st, $p] = api('fasting/save', ['start_at' => $now - 17 * 3600, 'end_at' => $now - 60, 'plan' => '16:8']);
+check($st === 200 && ($p['goals_done'][0]['reward'] ?? '') === 'New lifting belt', 'the fast that finishes the goal brings its reward');
+[, $sum] = api('summary');
+check(($sum['celebrate'][0]['id'] ?? 0) === $g['id'] && isset($sum['fasting']['last']), 'the finish waits on Today until it has been shown');
+api('goals/celebrated', ['ids' => [$g['id']]]);
+[, $sum] = api('summary');
+check(!$sum['celebrate'], 'and shows once');
+[, $ms] = api('milestones');
+$keys = array_column($ms['milestones'] ?? [], 'earned', 'key');
+check(!empty($keys['fastgoal_' . $g['id']]) && !empty($keys['fasts_1']), 'a finished fasting goal is a badge of its own');
+[$st, $c] = api('game/save', ['kind' => 'challenge', 'metric' => 'fast_days', 'per_week' => 5, 'name' => 'Fast 5 days a week']);
+$ch = array_values(array_filter($c['challenges'] ?? [], fn($x) => $x['id'] === $c['id']))[0] ?? null;
+$wk = array_values(array_filter($c['state']['week']['items'] ?? $c['state']['week']['challenges'] ?? [], fn($x) => ($x['id'] ?? 0) === $c['id']))[0] ?? null;
+check($st === 200 && $ch && $wk && $wk['unit'] === 'days' && $wk['value'] >= 1, 'a fasting challenge counts days at goal each week');
+q('DELETE FROM goals WHERE id IN (?, ?)', [$g['id'], $c['id']]);
+q('DELETE FROM fasts WHERE user_id = 1');
+
 /* Fixing or deleting a body measurement entry */
 api('measurements/save_many', ['date' => $yday, 'values' => ['waist' => 90.5, 'neck' => 40]]);
 $wid = (int) q_val("SELECT id FROM measurements WHERE user_id = 1 AND kind = 'waist' AND date = ?", [$yday]);

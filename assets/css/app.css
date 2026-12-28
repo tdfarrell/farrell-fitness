@@ -1553,3 +1553,31 @@ body.logged-out .topbar { display: none !important; }
 .fit-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; align-content: start; }
 .fit-tile { gap: 4px; padding: 14px 16px; }
 .fit-tile .chart { width: 100%; height: auto; max-height: 44px; }
+
+/* ---------- Fasting ---------- */
+.fast-layout { display: grid; gap: 14px; align-items: start; }
+@media (min-width: 1024px) { .fast-layout { grid-template-columns: minmax(0, 1fr) 400px; gap: 20px; } }
+.fast-ring { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.fast-ring-svg { position: absolute; inset: 0; }
+.fast-ring-in { position: relative; display: flex; align-items: center; justify-content: center; text-align: center; }
+.fast-ring-text { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.fast-big { font: 700 44px/1 var(--display); font-variant-numeric: tabular-nums; }
+.fast-ring-box { display: flex; justify-content: center; padding: 4px 0; }
+.fast-timer { gap: 14px; }
+.fast-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.fast-stats > span { display: flex; flex-direction: column; }
+.fast-stats b { font-size: 22px; }
+.fast-row { width: 100%; background: none; border: 0; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.fast-len { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
+.fast-plan { gap: 6px; text-decoration: none; color: inherit; }
+.fast-days { display: flex; justify-content: space-between; gap: 6px; }
+.fast-days button { width: 42px; height: 42px; border-radius: 21px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font-weight: 700; font: inherit; font-weight: 700; cursor: pointer; }
+.fast-days button[aria-pressed="true"] { background: var(--primary); border-color: var(--primary); color: var(--on-primary, #fff); }
+.fast-today { gap: 12px; }
+.fast-today-row { display: flex; align-items: center; gap: 16px; color: inherit; text-decoration: none; }
+.fast-today-row .main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.fast-today-row .title { font-weight: 700; font-size: 18px; display: flex; align-items: center; gap: 8px; }
+.fast-done { align-items: center; text-align: center; }
+.fast-done h3 { margin: 0; font: 700 26px/1.1 var(--display); }
+.fast-medal { width: 84px; height: 84px; border-radius: 42px; background: var(--primary); color: #fff; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 6px var(--kcal); }
+.fast-reward { background: color-mix(in srgb, var(--green) 14%, var(--surface)); padding: 10px 14px; border-radius: 12px; margin: 0; }

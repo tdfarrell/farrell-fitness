@@ -36,6 +36,7 @@ function default_settings(): array {
         'game' => ['on' => true, 'rule' => 4, 'record_alerts' => true, 'streak_alert' => true, 'week_alert' => true, 'milestone_alert' => true, 'pace_alert' => true,
                    'follow_schedule' => true, 'deload_light' => true, 'pause_until' => null],
         'desktop' => ['shortcuts' => true, 'side_panels' => true, 'compact' => false],
+        'fasting' => function_exists('fasting_defaults') ? fasting_defaults() : [],
         'schedule' => [
             'show_today' => true,        // the day's scheduled sessions on Today
             'remind_min' => 30,          // default reminder for new scheduled sessions (null: none)
@@ -148,6 +149,7 @@ function save_settings(int $uid, array $patch): array {
     $pu = $s['game']['pause_until'];
     $s['game']['pause_until'] = is_string($pu) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $pu) ? $pu : null;
     foreach (['shortcuts', 'side_panels', 'compact'] as $k) $s['desktop'][$k] = (bool) $s['desktop'][$k];
+    if (function_exists('clean_fasting')) $s['fasting'] = clean_fasting($s['fasting'] ?? []);
     $s['schedule']['show_today'] = (bool) $s['schedule']['show_today'];
     $rm = $s['schedule']['remind_min'];
     $s['schedule']['remind_min'] = $rm === null || $rm === '' ? null : (int) max(0, min(1440, (int) $rm));

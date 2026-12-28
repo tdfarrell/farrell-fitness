@@ -28,6 +28,7 @@ require __DIR__ . '/lib/blocks.php';
 require __DIR__ . '/lib/game.php';
 require __DIR__ . '/lib/review.php';
 require __DIR__ . '/lib/calendar.php';
+require __DIR__ . '/lib/fasting.php';
 require __DIR__ . '/lib/output.php';
 require __DIR__ . '/lib/report.php';
 require __DIR__ . '/lib/nutrition.php';
@@ -75,7 +76,12 @@ try {
     if ($route !== 'auth/set_password' && (int) q_val('SELECT must_change_pw FROM users WHERE id = ?', [$uid])) fail(403, 'Choose a new password to continue');
     $handler = 'route_' . str_replace(['/', '-'], '_', $route);
     if ($route === '' || !preg_match('/^[a-z_\/-]+$/', $route) || !function_exists($handler)) fail(404, 'Unknown route');
-    json_out($handler($uid, $method));
+    // While a fast runs, note the last food entry so food logged by this request can ask to end it.
+    $d0 = $method === 'POST' && function_exists('fasting_after_write') && q_one('SELECT id FROM fasts WHERE user_id = ? AND end_at IS NULL LIMIT 1', [$uid])
+        ? (int) q_val('SELECT COALESCE(MAX(id), 0) FROM diary_entries WHERE user_id = ?', [$uid]) : null;
+    $out = $handler($uid, $method);
+    if ($d0 !== null) $out = fasting_after_write($uid, $route, $d0, $out);
+    json_out($out);
 } catch (HttpError $e) {
     json_out(['error' => $e->getMessage()], $e->status);
 } catch (Throwable $e) {
@@ -737,6 +743,8 @@ function route_summary(int $uid, string $m) {
     ksort($lift);
     return [
         'lift_days' => array_keys($lift),
+        'fasting' => function_exists('fasting_brief') ? fasting_brief($uid) : null,
+        'celebrate' => function_exists('fasting_goal_news') ? fasting_goal_news($uid) : [],
         'from' => $from, 'to' => $to,
         'days' => array_values($days),
         'first_weight_date' => $first,

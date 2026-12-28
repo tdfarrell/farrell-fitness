@@ -15,6 +15,7 @@ export async function render(root, params) {
   if (!params[0]) return (await import('./foodhome.js')).render(root);
   if (params[0] === 'nutrients') return (await import('./micros.js')).render(root, params.slice(1));
   if (params[0] === 'processing') return (await import('./processing.js')).render(root);
+  if (params[0] === 'fasting') return (await import('./fasting.js')).render(root, params.slice(1));
   const date = /^\d{4}-\d{2}-\d{2}$/.test(params[0] || '') ? params[0] : todayISO();
   await loadSummary();
   const { settings } = state;

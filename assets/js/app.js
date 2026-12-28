@@ -1,6 +1,6 @@
 // App entry: auth gate, hash router, shell navigation and offline handling.
 import { h, toast, closeAllSheets } from './ui.js';
-import { get, post, flushOutbox, outboxCount, setUnauthorizedHandler, ApiError } from './api.js';
+import { get, post, flushOutbox, outboxCount, setUnauthorizedHandler, ApiError, onFastingPrompt } from './api.js';
 import { state, markStale, applyTheme } from './store.js';
 import { loading, errorBox } from './components.js';
 import { registerServiceWorker } from './pwa.js';
@@ -43,6 +43,7 @@ let renderSeq = 0;
 // Apply the saved theme before anything paints.
 try { const t = localStorage.getItem('ff_theme'); if (t && t !== 'system') document.documentElement.setAttribute('data-theme', t); } catch {}
 
+onFastingPrompt(async (f) => (await import('./views/fasting.js')).fastingPrompt(f));
 setUnauthorizedHandler(() => { state.user = null; if (!location.hash.startsWith('#/login')) location.hash = '#/login'; });
 
 function parseHash() {
