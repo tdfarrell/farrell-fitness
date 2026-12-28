@@ -10,8 +10,8 @@ import { fmtHold, parseHold, newHold, holdNow, advanceHold, stopHold, pauseHold,
 import { CATEGORIES, MEASURES, LOAD_TYPES, LOAD_NAME, EQUIPMENT_ALL, EQUIPMENT_COMMON, MUSCLES, SIDES, cardType, measuresOf, loadOf, loadColumn, measureColumn,
   rowToSet, rowFilled, setToRow, setText, bands as myBands, heightUnit } from '../exmodel.js';
 import { openRoundTimer } from './roundtimer.js';
-import { roundPhases, emomPhases, amrapPhases, forTimePhases } from '../rounds.js';
-import { circuitSheet, circuitCard, entryPanel, rowsFor, timingText, loadFor, gearText, savedCircuit, renderCircuitHistory, dropCircuitInfo, circuitLine, circuitMoveCard, equipFilter, byEquip } from './circuit.js';
+import { stationPhases, roundPhases, emomPhases, amrapPhases, forTimePhases } from '../rounds.js';
+import { circuitSheet, circuitCard, entryPanel, moveLog, showUnfinished, workFor, rowsFor, timingText, loadFor, gearText, savedCircuit, renderCircuitHistory, dropCircuitInfo, circuitLine, circuitMoveCard, equipFilter, byEquip } from './circuit.js';
 
 const ACTIVE_KEY = 'ff_active_workout_v1';
 const histCache = new Map();
@@ -1092,24 +1092,27 @@ function renderActive(root) {
       : b.format === 'fortime' ? `for time${b.cap_s ? `, ${fmtHold(b.cap_s)} cap` : ''}` : `${b.rounds} × ${fmtHold(b.work_s)}${b.rest_s ? ` / ${fmtHold(b.rest_s)} rest` : ''}`}`;
     const target = items.map(i => `${i.target || ''} ${i.unit || ''}`.trim()).filter(Boolean).join(', ');
     const timerKind = b.format;
-    const phases = () => b.format === 'emom' ? emomPhases({ minutes: b.minutes, every: b.every_s || 60 })
+    const phases = () => b.format === 'stations' ? stationPhases({ rounds: b.rounds || 1, works: items.map(it => workFor(b, it)), moveRest: b.move_rest_s || 0, rest: b.rest_s || 0 })
+      : b.format === 'emom' ? emomPhases({ minutes: b.minutes, every: b.every_s || 60 })
       : b.format === 'amrap' ? amrapPhases({ cap: b.cap_s }) : b.format === 'fortime' ? forTimePhases({ cap: b.cap_s || null })
       : roundPhases({ rounds: b.rounds, work: b.work_s, rest: b.rest_s || 0 });
     // What the timer names in a round: every move of a circuit, or the one whose turn it is in a plain EMOM or intervals.
-    const moves = (round) => {
-      const turn = !b.track && ['emom', 'intervals'].includes(b.format) && items.length ? [items[(round - 1) % items.length]] : items;
+    const moves = (round, phase) => {
+      const turn = b.format === 'stations' ? [items[phase?.move ?? 0]].filter(Boolean) : !b.track && ['emom', 'intervals'].includes(b.format) && items.length ? [items[(round - 1) % items.length]] : items;
       return turn.map(it => { const kg = b.track ? loadFor(b, it) : null; return { name: it.name, detail: kg ? `${liftDisplay(kg)} ${wUnit()}` : it.target ? `${it.target} ${it.unit || 'reps'}` : '' }; });
     };
     const startTimer = () => openRoundTimer({ moves, title: b.track ? (b.name || 'Circuit') : items.map(i => i.name).join(' + ') || fmtName,
       subtitle: b.track ? `${gearText(b.equipment, b.load_kg)} · ${timingText(b)}` : title.split(', ').slice(1).join(', '), kind: timerKind === 'intervals' ? 'rounds' : timerKind,
       phases: phases(), saved: b.timer || null, onChange: (t) => { b.timer = t; save(); },
-      entry: b.track ? (round, close) => entryPanel({ b, round, save, workoutId: w.id || null, onClose: close }) : null,
+      logMove: b.format === 'stations' ? (round, move) => moveLog({ b, round, move, save, workoutId: w.id || null }) : null,
+      entry: b.track && b.format !== 'stations' ? (round, close) => entryPanel({ b, round, save, workoutId: w.id || null, onClose: close }) : null,
       onFinish: (r) => {
         b.timer = null;
         if (b.format === 'emom') b.hit = Array.from({ length: b.minutes }, (_, i) => (b.hit?.[i] ?? true) && i < r.rounds);
         if (b.format === 'amrap') b.result_rounds = r.count;
         if (b.format === 'fortime') b.result_s = r.work_s;
         if (['intervals', 'rounds'].includes(b.format)) b.result_rounds = r.rounds;
+        if (b.format === 'stations') showUnfinished(b);
         b.done = true; save(); drawCards();
       } });
     if (b.track) return circuitCard({ b, label, save, redraw: drawCards, startTimer, onMenu: () => exerciseMenu(xi), workoutId: w.id || null,
@@ -1350,12 +1353,12 @@ function renderActive(root) {
     }
     return sets;
   };
-  const blocksOut = () => w.blocks.filter(b => w.exercises.some(e => e.block === b.id)).map(b => ({ label: b.id, format: b.format, rounds: b.rounds, rest_s: b.rest_s, work_s: b.work_s,
+  const blocksOut = () => w.blocks.filter(b => w.exercises.some(e => e.block === b.id)).map(b => ({ label: b.id, format: b.format, rounds: b.rounds, rest_s: b.rest_s, work_s: b.work_s, move_rest_s: b.move_rest_s,
     minutes: b.minutes, every_s: b.every_s, cap_s: b.cap_s, target: (b.items || []).map(i => `${i.target || ''} ${i.unit || ''}`.trim()).join(', ') || null,
     result_rounds: b.track ? [...Array(rowsFor(b)).keys()].filter(r => (b.track === 'total' ? b.totals?.[r] : (b.grid?.[r] || []).join('')) ).length : b.result_rounds,
     result_reps: b.result_reps, result_s: b.result_s, hit: b.hit?.map(x => x === true) || null, name: b.name || (b.items || []).map(i => i.name).join(' + ') || null,
     ...(b.track ? { cid: b.cid, track: b.track, equipment: b.equipment || null, load_kg: b.load_kg ?? null, same_load: b.same_load !== false,
-      items: (b.items || []).map(i => ({ exercise_id: i.exercise_id, name: i.name, unit: i.unit || 'reps', load_kg: i.load_kg ?? null })),
+      items: (b.items || []).map(i => ({ exercise_id: i.exercise_id, name: i.name, unit: i.unit || 'reps', load_kg: i.load_kg ?? null, work_s: i.work_s ?? null })),
       round_totals: b.track === 'total' ? (b.totals || []).map(v => (v === '' || v == null ? null : parseInt(v, 10))) : null } : {}) }));
   const save_ = async (effort) => {
     const sets = collectSets();

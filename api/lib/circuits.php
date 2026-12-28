@@ -41,7 +41,7 @@ function circuit_sessions(int $uid, string $cid, int $limit = 60): array {
         $equip = $b['equipment'] ?? null;
         if (!$equip && $sets) $equip = $sets[0]['equipment'] ?: null;
         $out[] = ['workout_id' => (int) $w['id'], 'date' => $w['date'], 'workout' => $w['name'], 'label' => $b['label'], 'name' => $b['name'] ?? null,
-            'format' => $b['format'] ?? null, 'rounds' => $b['rounds'] ?? null, 'work_s' => $b['work_s'] ?? null, 'rest_s' => $b['rest_s'] ?? null,
+            'format' => $b['format'] ?? null, 'rounds' => $b['rounds'] ?? null, 'work_s' => $b['work_s'] ?? null, 'rest_s' => $b['rest_s'] ?? null, 'move_rest_s' => $b['move_rest_s'] ?? null,
             'minutes' => $b['minutes'] ?? null, 'cap_s' => $b['cap_s'] ?? null, 'track' => $b['track'], 'equipment' => $equip,
             'load_kg' => $load === null ? null : (float) $load, 'items' => $items, 'grid' => $grid, 'round_totals' => $totals,
             'total' => array_sum(array_map(fn($v) => (float) $v, array_filter($totals, fn($v) => $v !== null)))];
@@ -55,8 +55,8 @@ function route_circuits_history(int $uid, string $m) {
     $sessions = circuit_sessions($uid, $cid, (int) min(200, max(1, (int) param('limit', 60))));
     $bests = [];
     foreach ($sessions as $s) {
-        $k = ($s['equipment'] ?? '') . '|' . ($s['load_kg'] === null ? '' : round($s['load_kg'], 2));
-        $bests[$k] ??= ['equipment' => $s['equipment'], 'load_kg' => $s['load_kg'], 'total' => -1, 'date' => null, 'workout_id' => null, 'sessions' => 0];
+        $k = ($s['equipment'] ?? '') . '|' . ($s['load_kg'] === null ? '' : round($s['load_kg'], 2)) . (($s['format'] ?? '') === 'stations' ? '|t' : '');
+        $bests[$k] ??= ['equipment' => $s['equipment'], 'load_kg' => $s['load_kg'], 'format' => $s['format'], 'total' => -1, 'date' => null, 'workout_id' => null, 'sessions' => 0];
         $bests[$k]['sessions']++;
         if ($s['total'] > $bests[$k]['total']) { $bests[$k]['total'] = $s['total']; $bests[$k]['date'] = $s['date']; $bests[$k]['workout_id'] = $s['workout_id']; }
     }

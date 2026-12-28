@@ -1,6 +1,6 @@
 // Round and interval timer clock: node tests/rounds.test.mjs
 import assert from 'node:assert/strict';
-import { roundPhases, emomPhases, amrapPhases, forTimePhases, newTimer, timerNow, advanceTimer, pauseTimer, resumeTimer, extendTimer, skipPhase, workDone, workSeconds } from '../assets/js/rounds.js';
+import { roundPhases, emomPhases, amrapPhases, forTimePhases, newTimer, timerNow, advanceTimer, pauseTimer, resumeTimer, extendTimer, skipPhase, workDone, workSeconds, stationPhases, lastWork } from '../assets/js/rounds.js';
 
 let n = 0;
 const t = (name, fn) => { fn(); n++; };
@@ -54,6 +54,22 @@ t('for time is open-ended until stopped', () => {
   const ev = skipPhase(tm, 125000);
   assert.equal(ev[0].type, 'done');
   assert.equal(workSeconds(tm, 125000), 125);
+});
+
+t('time per move: a countdown for each move, a switch between moves, a rest between rounds', () => {
+  const p = stationPhases({ rounds: 2, works: [60, 45], moveRest: 10, rest: 30, lead: 0 });
+  assert.deepEqual(p.map(x => [x.kind, x.secs, x.round, x.move]), [['work', 60, 1, 0], ['rest', 10, 1, 0], ['work', 45, 1, 1], ['rest', 30, 1, 1],
+    ['work', 60, 2, 0], ['rest', 10, 2, 0], ['work', 45, 2, 1], ['log', null, 2, 1]]);
+  const tm = newTimer({ now: 0, phases: p });
+  assert.equal(lastWork(tm, 30000), null);
+  advanceTimer(tm, 75000);
+  assert.equal(timerNow(tm, 75000).phase.move, 1);
+  assert.equal(lastWork(tm, 75000).move, 0);
+  advanceTimer(tm, 999000); // waits at the end for the last move's count
+  assert.equal(timerNow(tm, 999000).phase.kind, 'log');
+  assert.deepEqual([lastWork(tm, 999000).round, lastWork(tm, 999000).move], [2, 1]);
+  assert.equal(workSeconds(tm, 999000), 210);
+  assert.equal(skipPhase(tm, 999000)[0].type, 'done');
 });
 
 t('AMRAP: one capped phase', () => {

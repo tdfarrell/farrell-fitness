@@ -788,7 +788,7 @@ const EQUIPMENT_ALL = ['Barbell', 'Dumbbell', 'Kettlebell', 'EZ bar', 'Trap bar'
     'Sled', 'Battle ropes', 'Jump rope', 'Agility ladder', 'Cones', 'Hurdles', 'Heavy bag', 'Landmine', 'Bodyweight', 'Foam roller', 'Other'];
 const EXERCISE_SIDES = ['both', 'each', 'alternating'];
 const EXERCISE_COLS = 'id, name, muscle, equipment, kind, measure, hold_s, per_side, category, measures, load_type, bw_share, equip_list, secondary, sides, rep_lo, rep_hi';
-const BLOCK_FORMATS = ['straight', 'superset', 'circuit', 'emom', 'amrap', 'intervals', 'rounds', 'fortime'];
+const BLOCK_FORMATS = ['straight', 'superset', 'circuit', 'emom', 'amrap', 'intervals', 'rounds', 'fortime', 'stations'];
 
 /** The new model for an exercise saved before version 10. */
 function exercise_model_from_legacy(array $r): array {

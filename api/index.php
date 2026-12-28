@@ -527,7 +527,8 @@ function clean_circuit($b): array {
         if (!is_array($it) || !(int) ($it['exercise_id'] ?? 0)) continue;
         $items[] = array_filter(['exercise_id' => (int) $it['exercise_id'], 'name' => mb_substr((string) ($it['name'] ?? ''), 0, 80),
             'unit' => in_array($it['unit'] ?? 'reps', ['reps', 'cal', 'm', 's'], true) ? ($it['unit'] ?? 'reps') : 'reps',
-            'target' => isset($it['target']) && $it['target'] !== '' ? mb_substr((string) $it['target'], 0, 20) : null, 'load_kg' => $kg($it['load_kg'] ?? null)], fn($v) => $v !== null);
+            'target' => isset($it['target']) && $it['target'] !== '' ? mb_substr((string) $it['target'], 0, 20) : null, 'load_kg' => $kg($it['load_kg'] ?? null),
+            'work_s' => is_numeric($it['work_s'] ?? null) && $it['work_s'] >= 1 ? (int) min(3600, round((float) $it['work_s'])) : null], fn($v) => $v !== null);
     }
     $totals = isset($b['round_totals']) && is_array($b['round_totals']) ? array_values(array_map(fn($x) => is_numeric($x) && $x >= 0 ? (int) min(100000, $x) : null, array_slice($b['round_totals'], 0, 500))) : null;
     return array_filter([
@@ -547,7 +548,7 @@ function clean_blocks($blocks): ?string {
         if (!is_array($b) || !preg_match('/^[A-Z]{1,2}$/', (string) ($b['label'] ?? ''))) continue;
         $n = fn($k, $hi) => isset($b[$k]) && is_numeric($b[$k]) && $b[$k] >= 0 ? (int) min($hi, round((float) $b[$k])) : null;
         $out[] = array_filter(['label' => $b['label'], 'format' => in_array($b['format'] ?? '', BLOCK_FORMATS, true) ? $b['format'] : 'straight',
-            'rounds' => $n('rounds', 100), 'rest_s' => $n('rest_s', 3600), 'work_s' => $n('work_s', 3600), 'minutes' => $n('minutes', 180), 'every_s' => $n('every_s', 600),
+            'rounds' => $n('rounds', 100), 'rest_s' => $n('rest_s', 3600), 'work_s' => $n('work_s', 3600), 'move_rest_s' => $n('move_rest_s', 3600), 'minutes' => $n('minutes', 180), 'every_s' => $n('every_s', 600),
             'cap_s' => $n('cap_s', 7200), 'target' => isset($b['target']) ? mb_substr((string) $b['target'], 0, 40) : null,
             'result_rounds' => $n('result_rounds', 1000), 'result_reps' => $n('result_reps', 10000), 'result_s' => $n('result_s', 36000),
             'hit' => isset($b['hit']) && is_array($b['hit']) ? array_values(array_map(fn($x) => (bool) $x, array_slice($b['hit'], 0, 180))) : null,
@@ -561,12 +562,12 @@ function clean_routine_blocks($blocks): ?array {
     if (!is_array($blocks) || !$blocks) return null;
     $out = [];
     foreach (array_slice($blocks, 0, 12) as $b) {
-        if (!is_array($b) || !in_array($b['format'] ?? '', ['intervals', 'rounds', 'emom', 'amrap', 'fortime'], true)) continue;
+        if (!is_array($b) || !in_array($b['format'] ?? '', ['intervals', 'rounds', 'emom', 'amrap', 'fortime', 'stations'], true)) continue;
         $n = fn($k, $hi) => isset($b[$k]) && is_numeric($b[$k]) && $b[$k] >= 0 ? (int) min($hi, round((float) $b[$k])) : null;
         $c = clean_circuit($b);
         if (empty($c['items'])) continue;
         $out[] = array_filter(['format' => $b['format'], 'name' => isset($b['name']) ? mb_substr(trim((string) $b['name']), 0, 60) : null,
-            'rounds' => $n('rounds', 100), 'work_s' => $n('work_s', 3600), 'rest_s' => $n('rest_s', 3600), 'minutes' => $n('minutes', 180),
+            'rounds' => $n('rounds', 100), 'work_s' => $n('work_s', 3600), 'rest_s' => $n('rest_s', 3600), 'move_rest_s' => $n('move_rest_s', 3600), 'minutes' => $n('minutes', 180),
             'every_s' => $n('every_s', 600), 'cap_s' => $n('cap_s', 7200), 'at' => $n('at', 100) ?? 0], fn($v) => $v !== null)
             + ['cid' => $c['cid'] ?? bin2hex(random_bytes(6))] + $c;
     }

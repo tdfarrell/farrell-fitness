@@ -12,7 +12,7 @@ import { gripHandle, makeSortable } from '../sortable.js';
 import { fmtHold, parseHold } from '../hold.js';
 import { measuresOf, EQUIPMENT_ALL } from '../exmodel.js';
 
-export const CIRCUIT_FORMATS = [['intervals', 'Rounds with rest'], ['emom', 'EMOM'], ['amrap', 'AMRAP'], ['fortime', 'For time']];
+export const CIRCUIT_FORMATS = [['stations', 'Time per move'], ['intervals', 'Rounds with rest'], ['emom', 'EMOM'], ['amrap', 'AMRAP'], ['fortime', 'For time']];
 const EQUIP_CHIPS = ['Kettlebell', 'Dumbbell', 'Weight plate', 'Barbell', 'Resistance band', 'Medicine ball', 'Sandbag', 'Bodyweight'];
 const UNIT_WORD = { reps: 'reps', s: 'seconds', cal: 'calories', m: 'metres' };
 
@@ -21,6 +21,8 @@ export const unitOf = (ex) => { const m = measuresOf(ex); return m.includes('cal
 /** A new circuit's id: it keeps one circuit's sessions together across workouts and routine edits. */
 export const newCid = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => b.toString(16).padStart(2, '0')).join('');
 
+/** Time per move: how long this move runs, its own time or the circuit's. */
+export const workFor = (b, it) => it.work_s || b.work_s || 60;
 /** How many rounds the grid has: set by the format, or growing for AMRAP and for time. */
 export function rowsFor(b) {
   const have = Math.max(b.grid?.length || 0, b.totals?.length || 0);
@@ -34,13 +36,16 @@ export function timingText(b) {
   if (b.format === 'emom') return `EMOM ${b.minutes} min${b.every_s && b.every_s !== 60 ? `, every ${fmtHold(b.every_s)}` : ''}`;
   if (b.format === 'amrap') return `AMRAP ${fmtHold(b.cap_s)}`;
   if (b.format === 'fortime') return `${b.rounds || 1} round${b.rounds === 1 ? '' : 's'} for time${b.cap_s ? `, ${fmtHold(b.cap_s)} cap` : ''}`;
+  if (b.format === 'stations') return `${b.rounds || 1} round${(b.rounds || 1) === 1 ? '' : 's'}, ${(b.items || []).some((it) => it.work_s) ? 'own time per move' : `${fmtHold(b.work_s)} a move`}`;
   return `${b.rounds} × ${fmtHold(b.work_s)}${b.rest_s ? ` / ${fmtHold(b.rest_s)}` : ''}`;
 }
 /** The weight a move uses: none with bodyweight, else the block's weight unless the move has its own. */
 export const loadFor = (b, it) => (b.equipment === 'Bodyweight' ? null : b.same_load === false && it.load_kg != null ? it.load_kg : b.load_kg ?? null);
 /** "Kettlebell · 35 lb" for headers and lists. */
 export const gearText = (equipment, kg) => [equipment || null, kg ? `${liftDisplay(kg)} ${wUnit()}` : null].filter(Boolean).join(' · ') || 'No weight set';
-const sameGear = (a, b) => (a.equipment || '') === (b.equipment || '') && Math.abs((a.load_kg || 0) - (b.load_kg || 0)) < 0.05;
+/** Reps in a set time per move don't compare with the other formats, so those sessions count separately. */
+const timedMoves = (x) => x?.format === 'stations';
+const sameGear = (a, b) => timedMoves(a) === timedMoves(b) && (a.equipment || '') === (b.equipment || '') && Math.abs((a.load_kg || 0) - (b.load_kg || 0)) < 0.05;
 const num = (v) => { const n = parseFloat(String(v ?? '').replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const short = (name) => { const t = String(name || '').replace(/^(kettlebell|dumbbell|kb|db)\s+/i, '').replace(/overhead triceps extension/i, 'Tri ext').replace(/triceps? extension/i, 'Tri ext'); return t.charAt(0).toUpperCase() + t.slice(1); };
 /** "35 lb kettlebell", for sentences. */
@@ -61,7 +66,7 @@ export function circuitInfo(cid, force = false) {
 export const dropCircuitInfo = () => { infoCache.clear(); infoData.clear(); };
 /** The last session of this circuit before this workout, and the best total with the same equipment and weight. */
 function compare(info, b, workoutId) {
-  const past = (info?.sessions || []).filter((s) => s.workout_id !== workoutId);
+  const past = (info?.sessions || []).filter((s) => s.workout_id !== workoutId && timedMoves(s) === timedMoves(b));
   const last = past[0] || null;
   const same = past.filter((s) => sameGear(s, b));
   const best = same.length ? same.reduce((a, s) => (s.total > a.total ? s : a)) : null;
@@ -78,15 +83,20 @@ export function circuitSheet({ block = null, pick, onSave, onRemove = null, titl
   const c = block ? JSON.parse(JSON.stringify(block)) : { format: 'intervals', name: '', rounds: 5, work_s: 60, rest_s: 15, minutes: 10, every_s: 60, cap_s: 720,
     track: 'per_move', equipment: 'Kettlebell', load_kg: null, same_load: true, items: [] };
   c.items ||= [];
-  const f = { rounds: String(c.rounds ?? 5), work: fmtHold(c.work_s ?? 60), rest: fmtHold(c.rest_s ?? 15), minutes: String(c.minutes ?? 10), every: String(c.every_s ?? 60),
+  const f = { rounds: String(c.rounds ?? 5), work: fmtHold(c.work_s ?? 60), rest: fmtHold(c.rest_s ?? 15), moveRest: fmtHold(c.move_rest_s ?? 10), minutes: String(c.minutes ?? 10), every: String(c.every_s ?? 60),
     cap: fmtHold(c.cap_s ?? 720), load: c.load_kg != null ? String(liftDisplay(c.load_kg)) : '' };
+  let ownTimes = c.items.some((it) => it.work_s); // each move has its own time
   openSheet({
     title: title || (block ? 'Edit circuit' : 'New circuit'), tall: true,
     body: (sheet) => {
       const box = h('div', { class: 'stack', style: { gap: '14px' } });
+      // Leaving a time updates the summary in place: redrawing here would replace the field you just tapped into.
+      const sumEl = h('p', { class: 'small muted', style: { margin: 0 } });
+      const refresh = () => { sumEl.textContent = summary(); list.querySelectorAll('.circ-time').forEach((x) => { x.placeholder = fmtHold(c.work_s); }); };
       const field = (k, label, mode = 'numeric') => h('label', { class: 'field' }, label,
-        h('input', { class: 'input', inputmode: mode, value: f[k], 'aria-label': label, oninput: (e) => { f[k] = e.target.value; }, onblur: () => draw() }));
+        h('input', { class: 'input', inputmode: mode, value: f[k], 'aria-label': label, oninput: (e) => { f[k] = e.target.value; }, onblur: refresh }));
       const timing = () => {
+        if (c.format === 'stations') return [field('rounds', 'Rounds'), field('work', ownTimes ? 'Usual time' : 'Per move, m:ss'), field('moveRest', 'Switch time'), field('rest', 'Round rest')];
         if (c.format === 'emom') return [field('minutes', 'Minutes'), field('every', 'Every, seconds')];
         if (c.format === 'amrap') return [field('cap', 'Time cap, m:ss')];
         if (c.format === 'fortime') return [field('rounds', 'Rounds'), field('cap', 'Time cap, optional')];
@@ -95,6 +105,8 @@ export function circuitSheet({ block = null, pick, onSave, onRemove = null, titl
       const read = () => {
         c.rounds = Math.max(1, Math.min(100, parseInt(f.rounds, 10) || 1));
         c.work_s = parseHold(f.work) || 60; c.rest_s = f.rest.trim() === '' ? 0 : parseHold(f.rest) || 0;
+        c.move_rest_s = f.moveRest.trim() === '' ? 0 : parseHold(f.moveRest) || 0;
+        if (c.format === 'stations') c.track = 'per_move';
         c.minutes = Math.max(1, Math.min(180, parseInt(f.minutes, 10) || 10)); c.every_s = Math.max(10, Math.min(600, parseInt(f.every, 10) || 60));
         c.cap_s = f.cap.trim() === '' ? null : parseHold(f.cap) || null;
         c.load_kg = f.load.trim() === '' ? null : fromDisplayW(f.load.replace(',', '.'));
@@ -102,6 +114,10 @@ export function circuitSheet({ block = null, pick, onSave, onRemove = null, titl
       const summary = () => {
         read();
         const n = c.items.length || 'All';
+        if (c.format === 'stations') {
+          const m = c.items.length, work = c.items.reduce((a, it) => a + workFor(c, it), 0) * c.rounds;
+          return `Each move gets its own countdown: as many reps as you can, log them, then the next move.${m ? ` ${fmtHold(work + c.rounds * (m - 1) * c.move_rest_s + (c.rounds - 1) * c.rest_s)} in all, ${fmtHold(work)} of it work.` : ''}`;
+        }
         if (c.format === 'intervals') return `${n === 'All' ? 'Every move' : `All ${n} moves`}, as many reps as you can, in each ${fmtHold(c.work_s)} round. ${fmtHold(c.rounds * c.work_s)} of work, ${fmtHold(c.rounds * c.work_s + (c.rounds - 1) * c.rest_s)} with rests.`;
         if (c.format === 'emom') return 'A task at the top of every minute. Record what you did in each one.';
         if (c.format === 'amrap') return 'As many rounds as you can before the cap. Add a row for each round you finish.';
@@ -114,7 +130,9 @@ export function circuitSheet({ block = null, pick, onSave, onRemove = null, titl
         list.replaceChildren(...c.items.map((it, i) => h('div', { class: 'circ-move sort-row', 'data-key': String(i), 'data-label': it.name },
           gripHandle(it.name),
           h('span', { class: 'circ-n', 'aria-hidden': 'true' }, String(i + 1)),
-          h('span', { class: 'main' }, h('span', { class: 'title' }, it.name), h('span', { class: 'tiny muted' }, UNIT_WORD[it.unit] || 'reps')),
+          h('span', { class: 'main' }, h('span', { class: 'title' }, it.name), h('span', { class: 'tiny muted' }, UNIT_WORD[it.unit] || 'reps'),
+            c.format === 'stations' && ownTimes ? h('input', { class: 'input circ-time', inputmode: 'text', value: it.work_s ? fmtHold(it.work_s) : '', placeholder: fmtHold(parseHold(f.work) || 60), 'aria-label': `${it.name} time, m:ss`,
+              oninput: (e) => { it.work_s = parseHold(e.target.value) || null; }, onblur: (e) => { if (it.work_s) e.target.value = fmtHold(it.work_s); refresh(); } }) : null),
           c.same_load === false && c.equipment !== 'Bodyweight'
             ? h('input', { class: 'input circ-load', inputmode: 'decimal', value: it.load_kg != null ? String(liftDisplay(it.load_kg)) : '', placeholder: f.load || wUnit(),
                 'aria-label': `${it.name} weight in ${wUnit()}`, oninput: (e) => { const v = e.target.value.trim(); it.load_kg = v === '' ? null : fromDisplayW(v.replace(',', '.')); } })
@@ -123,15 +141,17 @@ export function circuitSheet({ block = null, pick, onSave, onRemove = null, titl
         makeSortable(list, { onChange: (keys) => { const next = keys.map((k) => c.items[+k]); c.items.splice(0, c.items.length, ...next); draw(); } });
       };
       const draw = () => {
-        drawMoves();
+        drawMoves(); refresh();
         const other = !EQUIP_CHIPS.includes(c.equipment);
-        box.replaceChildren(
+        box.replaceChildren(...[
           h('label', { class: 'field' }, 'Name', h('input', { class: 'input', value: c.name || '', placeholder: 'Upper Body Circuit', 'aria-label': 'Circuit name', oninput: (e) => { c.name = e.target.value; } })),
           h('section', { class: 'stack', style: { gap: '10px' }, 'aria-label': 'Format' },
             h('h3', { class: 'sheet-h' }, 'Format'),
             chipRow('Format', CIRCUIT_FORMATS, c.format, (v) => { c.format = v; }),
-            h('div', { class: 'grid-3' }, ...timing()),
-            h('p', { class: 'small muted', style: { margin: 0 } }, summary())),
+            h('div', { class: c.format === 'stations' ? 'grid-2' : 'grid-3' }, ...timing()),
+            c.format === 'stations' ? h('label', { class: 'check-row' }, h('span', null, 'Same time for every move'),
+              h('input', { type: 'checkbox', role: 'switch', class: 'switch', checked: !ownTimes, onchange: (e) => { read(); ownTimes = !e.target.checked; if (!ownTimes) c.items.forEach((it) => { delete it.work_s; }); draw(); } })) : null,
+            sumEl),
           h('section', { class: 'stack', style: { gap: '10px' }, 'aria-label': 'Weight and equipment' },
             h('h3', { class: 'sheet-h' }, 'Weight and equipment'),
             h('label', { class: 'check-row' }, h('span', null, 'One weight for every move'),
@@ -148,7 +168,7 @@ export function circuitSheet({ block = null, pick, onSave, onRemove = null, titl
             h('h3', { class: 'sheet-h' }, `Moves, in order each round${c.items.length ? ` (${c.items.length})` : ''}`),
             list,
             h('button', { type: 'button', class: 'btn sm dashed', onclick: () => pick((ex) => { c.items.push({ exercise_id: ex.id, name: ex.name, unit: unitOf(ex) }); draw(); }) }, 'Add a move')),
-          h('section', { class: 'stack', style: { gap: '8px' }, 'aria-label': 'What to record' },
+          c.format === 'stations' ? null : h('section', { class: 'stack', style: { gap: '8px' }, 'aria-label': 'What to record' },
             h('h3', { class: 'sheet-h' }, 'Each round, record'),
             h('div', { class: 'grid-2', role: 'radiogroup', 'aria-label': 'What to record' },
               [['per_move', 'Reps per move', "Each move's own count"], ['total', 'Round total', 'One number a round']].map(([v, t, d]) =>
@@ -158,11 +178,12 @@ export function circuitSheet({ block = null, pick, onSave, onRemove = null, titl
           h('button', { class: 'btn primary block', onclick: () => {
             read();
             if (!c.items.length) { toast('Add at least one move', 'error'); return; }
+            if (c.format !== 'stations') c.items.forEach((it) => { delete it.work_s; });
             c.cid ||= newCid();
             c.name = (c.name || '').trim() || c.items.map((i) => i.name).join(' + ').slice(0, 60);
             sheet.close(); onSave(c);
           } }, block ? 'Save circuit' : 'Add circuit'),
-          onRemove ? h('button', { class: 'btn block danger', onclick: () => { sheet.close(); onRemove(); } }, 'Remove circuit') : null);
+          onRemove ? h('button', { class: 'btn block danger', onclick: () => { sheet.close(); onRemove(); } }, 'Remove circuit') : null].filter(Boolean));
       };
       draw();
       sheet.body.append(box);
@@ -177,11 +198,11 @@ function gearSheet(b, onDone) {
     title: 'Equipment and weight',
     body: (sheet) => {
       const box = h('div', { class: 'stack', style: { gap: '12px' } });
-      const draw = () => box.replaceChildren(
+      const draw = () => box.replaceChildren(...[
         h('div', { class: 'chips', role: 'radiogroup', 'aria-label': 'Equipment' },
           EQUIP_CHIPS.map((e) => h('button', { type: 'button', class: 'chip', role: 'radio', 'aria-checked': String(equip === e), onclick: () => { equip = e; draw(); } }, e === 'Resistance band' ? 'Band' : e === 'Weight plate' ? 'Plate' : e))),
         equip === 'Bodyweight' ? null : h('label', { class: 'field' }, `Weight, ${wUnit()}`, h('input', { class: 'input', inputmode: 'decimal', value: load, 'aria-label': `Weight in ${wUnit()}`, oninput: (e) => { load = e.target.value; } })),
-        h('button', { class: 'btn primary block', onclick: () => { b.equipment = equip; b.load_kg = equip === 'Bodyweight' || load.trim() === '' ? null : fromDisplayW(load.replace(',', '.')); sheet.close(); onDone(); } }, 'Use for this workout'));
+        h('button', { class: 'btn primary block', onclick: () => { b.equipment = equip; b.load_kg = equip === 'Bodyweight' || load.trim() === '' ? null : fromDisplayW(load.replace(',', '.')); sheet.close(); onDone(); } }, 'Use for this workout')].filter(Boolean));
       draw();
       sheet.body.append(box);
     },
@@ -354,6 +375,38 @@ export function circuitCard({ b, label, save, redraw, startTimer, timerLabel, on
       b.cid ? h('a', { class: 'btn', href: `#/train/circuit/${b.cid}` }, 'Circuit history') : h('span')));
 }
 
+/** Opens the card on the first round that still has a blank, after the timer. */
+export function showUnfinished(b) {
+  const n = rowsFor(b);
+  const r = [...Array(n).keys()].findIndex((x) => (b.items || []).some((_, i) => (b.grid?.[x]?.[i] ?? '') === ''));
+  openRound.set(b, r < 0 ? n - 1 : r);
+}
+
+/**
+ * Time per move: the count for the move that just finished, shown on the timer while the next one gets going.
+ * Saves as you type or tap. Last time's number (or the round before's) shows in grey.
+ */
+export function moveLog({ b, round, move, save, workoutId }) {
+  const it = b.items?.[move];
+  if (!it) return null;
+  const r = round - 1;
+  b.grid ||= [];
+  for (let x = 0; x <= r; x++) b.grid[x] ||= b.items.map(() => '');
+  const c = compare(b.cid ? infoData.get(b.cid) : null, b, workoutId), ref = c.lastSame || c.last;
+  const ph = ref?.grid?.[r]?.[move] ?? (r ? readVal(it, b.grid[r - 1]?.[move]) : null);
+  const by = it.unit === 's' || it.unit === 'm' ? 5 : 1;
+  const inp = h('input', { class: 'circ-num', inputmode: 'numeric', autocomplete: 'off', value: b.grid[r][move] ?? '', placeholder: ph != null ? fmt0(ph) : '', 'aria-label': `${it.name}, ${UNIT_SHORT[it.unit] || 'Reps'}, round ${round}` });
+  const put = (v) => { b.grid[r][move] = v; save(); };
+  inp.addEventListener('input', () => put(it.unit === 's' ? inp.value : inp.value.replace(/[^\d.,]/g, '')));
+  if (it.unit === 's') inp.addEventListener('blur', () => { const v = parseHold(inp.value); if (v) { inp.value = String(v); put(String(v)); } });
+  const step = (d) => { inp.value = String(Math.max(0, (readVal(it, b.grid[r][move]) ?? ph ?? 0) + d)); put(inp.value); };
+  return h('div', { class: 'run-log-in' },
+    h('div', { class: 'main' }, h('span', { class: 'tiny' }, `${UNIT_SHORT[it.unit] || 'Reps'} done, round ${round}`), h('b', null, it.name)),
+    h('div', { class: 'circ-step' },
+      h('button', { type: 'button', 'aria-label': `${by} fewer, ${it.name}`, onclick: () => step(-by) }, icon('minus', 20)), inp,
+      h('button', { type: 'button', 'aria-label': `${by} more, ${it.name}`, onclick: () => step(by) }, icon('plus', 20))));
+}
+
 /* ---------- the between-rounds panel in the round timer ---------- */
 
 /**
@@ -412,7 +465,7 @@ export async function renderCircuitHistory(root, cid) {
     root.replaceChildren(pageHead('Circuit', 'Circuit history'), h('section', { class: 'card' }, h('p', { class: 'note' }, 'No sessions of this circuit yet. Finish one with its rounds filled in and it shows here.')));
     return;
   }
-  const keyOf = (s) => `${s.equipment || ''}|${s.load_kg == null ? '' : Math.round(s.load_kg * 100) / 100}`;
+  const keyOf = (s) => `${s.equipment || ''}|${s.load_kg == null ? '' : Math.round(s.load_kg * 100) / 100}${timedMoves(s) ? '|t' : ''}`;
   const keys = [...new Set(sessions.map(keyOf))];
   let pick = keyOf(latest);
   const draw = () => {
@@ -434,7 +487,7 @@ export async function renderCircuitHistory(root, cid) {
           h('section', { class: 'card', 'aria-label': 'Best total at each weight' },
             h('h2', null, 'Best total at each weight'),
             h('div', { class: 'list' }, (info.bests || []).map((x) => h('a', { class: 'list-row', href: `#/train/${x.workout_id}`, style: { textDecoration: 'none', color: 'inherit' } },
-              h('div', { class: 'main' }, h('span', { class: 'title' }, gearText(x.equipment, x.load_kg)), h('span', { class: 'small muted' }, `${relDay(x.date)} · ${x.sessions} session${x.sessions === 1 ? '' : 's'}`)),
+              h('div', { class: 'main' }, h('span', { class: 'title' }, gearText(x.equipment, x.load_kg) + (timedMoves(x) ? ', time per move' : '')), h('span', { class: 'small muted' }, `${relDay(x.date)} · ${x.sessions} session${x.sessions === 1 ? '' : 's'}`)),
               h('span', { class: 'num', style: { fontSize: '24px' } }, fmt0(x.total)))))),
           h('section', { class: 'card', 'aria-label': 'Each move' },
             h('div', { class: 'card-head' }, h('h2', null, pick === 'all' ? 'Each move' : `Each move at ${(([e, k]) => gearWords(e || null, k === '' ? null : +k))(pick.split('|'))}`),
@@ -447,7 +500,7 @@ export async function renderCircuitHistory(root, cid) {
           h('section', { class: 'card', 'aria-label': 'Total reps' },
             h('div', { class: 'card-head' }, h('h2', null, 'Total reps'), gain != null ? h('span', { class: 'small ' + (gain > 0 ? 'up' : gain < 0 ? 'down' : 'muted'), style: { fontWeight: 600 } }, `${gain > 0 ? '+' : ''}${fmt0(gain)} in ${asc.length} sessions`) : null),
             keys.length > 1 ? h('div', { class: 'chips', role: 'radiogroup', 'aria-label': 'Which weight' },
-              [...keys.map((k) => [k, gearText(...k.split('|').map((v, i) => (i === 1 ? (v === '' ? null : +v) : v || null)))]), ['all', 'All']].map(([k, l]) =>
+              [...keys.map((k) => [k, gearText(...k.split('|').map((v, i) => (i === 1 ? (v === '' ? null : +v) : v || null))) + (k.endsWith('|t') ? ', time per move' : '')]), ['all', 'All']].map(([k, l]) =>
                 h('button', { class: 'chip', role: 'radio', 'aria-checked': String(pick === k), onclick: () => { pick = k; draw(); } }, l))) : null,
             asc.length > 1
               ? chart({ n: asc.length, w: 640, h: 220, lines: [{ values: asc.map((s) => s.total), color: 'var(--primary)', endDot: true }], dots: [{ values: asc.map((s) => s.total), color: 'var(--primary)' }],

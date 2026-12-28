@@ -23,6 +23,23 @@ export const amrapPhases = ({ cap, lead = LEAD }) => [...(lead ? [{ kind: 'lead'
 /** For time: a stopwatch that runs until you stop it (or a cap). */
 export const forTimePhases = ({ cap = null, lead = LEAD }) => [...(lead ? [{ kind: 'lead', secs: lead }] : []), { kind: 'work', secs: cap, round: 1 }];
 
+/**
+ * A circuit on the clock, one move at a time: each move gets its own work time (`works`, in order), with
+ * `moveRest` to switch between moves and `rest` between rounds. The last phase is open-ended, for the
+ * last move's count.
+ */
+export function stationPhases({ rounds, works, moveRest = 0, rest = 0, lead = LEAD }) {
+  const out = lead ? [{ kind: 'lead', secs: lead, round: 1, move: 0 }] : [];
+  for (let r = 1; r <= rounds; r++) works.forEach((secs, i) => {
+    out.push({ kind: 'work', secs, round: r, move: i });
+    const endOfRound = i === works.length - 1;
+    const gap = endOfRound ? (r < rounds ? rest : 0) : moveRest;
+    if (gap) out.push({ kind: 'rest', secs: gap, round: r, move: i, between: endOfRound ? 'rounds' : 'moves' });
+  });
+  out.push({ kind: 'log', secs: null, round: rounds, move: works.length - 1 });
+  return out;
+}
+
 export function newTimer({ now, phases }) {
   return { phases: phases.map(p => ({ ...p })), started: now, pausedMs: 0, pauseAt: null, idx: 0, idxStart: now, idxPaused: 0, done: false, count: 0 };
 }
@@ -73,6 +90,10 @@ export function workDone(t, now) {
   const st = timerNow(t, now);
   const done = t.phases.slice(0, st.idx).filter(p => p.kind === 'work').length;
   return { finished: done, current: st.phase?.kind === 'work' ? st.phase.round : null, total: t.phases.filter(p => p.kind === 'work').length };
+}
+/** The last work phase finished: whose reps to ask for. Null before the first one ends. */
+export function lastWork(t, now) {
+  return t.phases.slice(0, timerNow(t, now).idx).filter(p => p.kind === 'work').pop() || null;
 }
 /** Seconds of work actually done (for logging). */
 export function workSeconds(t, now) {

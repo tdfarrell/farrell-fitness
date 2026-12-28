@@ -801,6 +801,18 @@ $s0 = $ch['sessions'][0] ?? [];
 check($st === 200 && count($ch['sessions']) === 2 && $s0['date'] === $yday && $s0['grid'] == [[12, 13], [12, 12], [11, 11]] && $s0['round_totals'] == [25, 24, 22] && $s0['total'] == 71
     && $ch['sessions'][1]['total'] == 64 && $s0['equipment'] === 'Kettlebell' && $s0['load_kg'] == 15.88, 'circuit history rebuilds each session\'s rounds grid and totals, newest first');
 check(count($ch['bests']) === 1 && $ch['bests'][0]['total'] == 71 && $ch['bests'][0]['sessions'] === 2, 'best total per equipment and weight');
+// Time per move: its timings survive a routine and a workout, and its totals don't mix with the other formats.
+$tm = ['format' => 'stations', 'name' => 'Timed moves', 'rounds' => 2, 'work_s' => 60, 'move_rest_s' => 10, 'rest_s' => 30, 'cid' => 'timedmoves01', 'track' => 'per_move', 'equipment' => 'Kettlebell', 'load_kg' => 15.88,
+    'items' => [['exercise_id' => $h1, 'name' => 'Circuit halo'], ['exercise_id' => $c1, 'name' => 'Circuit curl', 'work_s' => 45]]];
+[$st, $trt] = api('routines/save', ['name' => 'Timed moves', 'exercise_ids' => [], 'blocks' => [$tm]]);
+$tb = $trt['routine']['blocks'][0] ?? [];
+check($st === 200 && ($tb['format'] ?? '') === 'stations' && $tb['move_rest_s'] === 10 && $tb['work_s'] === 60 && !isset($tb['items'][0]['work_s']) && $tb['items'][1]['work_s'] === 45, 'a routine keeps a time-per-move circuit, with a move\'s own time');
+api('routines/delete', ['id' => $trt['routine']['id']]);
+$twIds = [];
+foreach ([['format' => 'intervals'] + $tm, $tm] as $k => $tbk) { [, $x] = api('workouts/save', ['date' => $yday, 'name' => 'Timed', 'sets' => $circSets($k ? [[9, 8]] : [[20, 20]], 15.88, 'Kettlebell'), 'blocks' => [['label' => 'A'] + $tbk]]); $twIds[] = $x['workout']['id']; }
+[, $th] = api('circuits/history', null, ['cid' => 'timedmoves01']);
+check(count($th['bests']) === 2 && $th['sessions'][0]['format'] === 'stations' && $th['sessions'][0]['move_rest_s'] === 10 && $th['sessions'][0]['total'] == 17, 'time-per-move totals keep their own best');
+foreach ($twIds as $x) api('workouts/delete', ['id' => $x]);
 [, $bad] = api('circuits/history', null, ['cid' => "x' OR 1=1"]);
 check($bad['sessions'] === [], 'a malformed circuit id finds nothing');
 [, $stats] = api('training/stats');
