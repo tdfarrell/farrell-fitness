@@ -672,7 +672,10 @@ function clean_plan($plan, int $n): ?array {
             $sec = isset($s['duration_s']) && is_numeric($s['duration_s']) && $s['duration_s'] > 0 ? (int) min(36000, round((float) $s['duration_s'])) : null;
             $sets[] = ['weight_kg' => $w, 'reps' => $r, 'warmup' => !empty($s['warmup'])] + ($sec ? ['duration_s' => $sec] : []);
         }
-        $out[] = ['sets' => $sets];
+        // Time per set: as many reps as possible in `work_s`, with `rest_s` between sets.
+        $t = $plan[$i]['timer'] ?? null;
+        $sec = fn($k, $lo) => is_numeric($t[$k] ?? null) ? (int) max($lo, min(3600, round((float) $t[$k]))) : $lo;
+        $out[] = ['sets' => $sets] + (is_array($t) && is_numeric($t['work_s'] ?? null) ? ['timer' => ['work_s' => $sec('work_s', 5), 'rest_s' => $sec('rest_s', 0)]] : []);
     }
     return $out;
 }

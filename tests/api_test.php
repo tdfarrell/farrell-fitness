@@ -801,6 +801,10 @@ $s0 = $ch['sessions'][0] ?? [];
 check($st === 200 && count($ch['sessions']) === 2 && $s0['date'] === $yday && $s0['grid'] == [[12, 13], [12, 12], [11, 11]] && $s0['round_totals'] == [25, 24, 22] && $s0['total'] == 71
     && $ch['sessions'][1]['total'] == 64 && $s0['equipment'] === 'Kettlebell' && $s0['load_kg'] == 15.88, 'circuit history rebuilds each session\'s rounds grid and totals, newest first');
 check(count($ch['bests']) === 1 && $ch['bests'][0]['total'] == 71 && $ch['bests'][0]['sessions'] === 2, 'best total per equipment and weight');
+[$st, $tsr] = api('routines/save', ['name' => 'Timed sets', 'exercise_ids' => [$h1, $c1], 'plan' => [['sets' => [['weight_kg' => null, 'reps' => null]], 'timer' => ['work_s' => 40, 'rest_s' => 0]], ['sets' => [['weight_kg' => 20, 'reps' => 8]], 'timer' => ['work_s' => 'x']]]]);
+$tsp = $tsr['routine']['plan'] ?? [];
+check($st === 200 && $tsp[0]['timer'] === ['work_s' => 40, 'rest_s' => 0] && count($tsp[0]['sets']) === 1 && !isset($tsp[1]['timer']) && !isset(api('routines/save', ['id' => $tsr['routine']['id'], 'name' => 'Timed sets', 'exercise_ids' => [$h1], 'plan' => [['sets' => [['reps' => 8]]]]])[1]['routine']['plan'][0]['timer']), 'a routine exercise keeps its time per set, and loses it when turned off');
+api('routines/delete', ['id' => $tsr['routine']['id']]);
 // Time per move: its timings survive a routine and a workout, and its totals don't mix with the other formats.
 $tm = ['format' => 'stations', 'name' => 'Timed moves', 'rounds' => 2, 'work_s' => 60, 'move_rest_s' => 10, 'rest_s' => 30, 'cid' => 'timedmoves01', 'track' => 'per_move', 'equipment' => 'Kettlebell', 'load_kg' => 15.88,
     'items' => [['exercise_id' => $h1, 'name' => 'Circuit halo'], ['exercise_id' => $c1, 'name' => 'Circuit curl', 'work_s' => 45]]];

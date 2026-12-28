@@ -15,12 +15,13 @@ let open = null;
  * Result: {rounds, work_s, total_s, count} (count is AMRAP rounds tapped).
  * `kind` stations runs a circuit one move at a time; `logMove(round, move)` returns the field for the count of the
  * move that just finished, which stays up while the next one runs.
+ * With `single`, it's one exercise done in timed sets, so rounds read as sets.
  * `entry(round, close)`, for circuits, returns a panel for entering the round just finished; it shows during
  * the rest after each round, in place of the ring, until it's closed or the next round starts.
  * `moves(round, phase)` lists what to do in a round as [{name, detail}]; it stays on screen while the timer runs, and
  * shows the coming round's during the count-in and rests.
  */
-export function openRoundTimer({ title, subtitle = '', kind = 'rounds', phases, saved = null, onChange, onFinish, entry = null, moves = null, logMove = null }) {
+export function openRoundTimer({ title, subtitle = '', kind = 'rounds', phases, saved = null, onChange, onFinish, entry = null, moves = null, logMove = null, single = false }) {
   open?.close(false);
   unlockAudio();
   const t = saved || newTimer({ now: Date.now(), phases });
@@ -64,7 +65,7 @@ export function openRoundTimer({ title, subtitle = '', kind = 'rounds', phases, 
     const st = timerNow(t, Date.now());
     if (t.pauseAt || st.done || st.left == null || st.left < 3) return;
     const nx = t.phases[st.idx + 1];
-    scheduleRestPush(st.left - 0.4, { title: !nx || nx.kind === 'log' ? `${title} done` : stations && nx.kind === 'work' ? moveName(nx) : nx.kind === 'rest' ? `Rest ${fmtHold(nx.secs)}` : kind === 'emom' ? `Minute ${nx.round}` : `Round ${nx.round}`,
+    scheduleRestPush(st.left - 0.4, { title: !nx || nx.kind === 'log' ? `${title} done` : stations && nx.kind === 'work' ? (single ? `${title}, set ${nx.round}` : moveName(nx)) : nx.kind === 'rest' ? `Rest ${fmtHold(nx.secs)}` : kind === 'emom' ? `Minute ${nx.round}` : `Round ${nx.round}`,
       body: `${title}. Tap to go back.` });
   };
   const sound = (fn) => { const a = alarmSettings(); if (!muted && a.sound) fn(a); if (a.vibrate) navigator.vibrate?.(150); };
@@ -90,7 +91,7 @@ export function openRoundTimer({ title, subtitle = '', kind = 'rounds', phases, 
     const nx = t.phases[st.idx + 1];
     label.textContent = kind === 'amrap' ? `${t.count || 0} round${t.count === 1 ? '' : 's'}` : kind === 'fortime' ? 'For time'
       : `${kind === 'emom' ? 'Minute' : 'Round'} ${p.round || 1} of ${wd.total}`;
-    if (stations) label.textContent = p.kind === 'log' ? 'All moves done' : `Round ${nx && p.kind === 'rest' ? nx.round : p.round} of ${roundCount}`;
+    if (stations) label.textContent = p.kind === 'log' ? (single ? 'All sets done' : 'All moves done') : `${single ? 'Set' : 'Round'} ${nx && p.kind === 'rest' ? nx.round : p.round} of ${roundCount}`;
     pill.textContent = p.kind === 'lead' ? 'Get ready' : p.kind === 'rest' ? 'Rest' : kind === 'amrap' ? `${fmtHold(p.secs)} cap` : 'Work';
     dots.replaceChildren(...(wd.total <= 40 ? Array.from({ length: wd.total }, (_, i) => h('span', { class: i < wd.finished ? 'done' : i === wd.finished && p.kind === 'work' ? 'now' : '' })) : []));
     nextB.textContent = !nx ? (open ? 'Tap Done when you finish' : 'Last one, then done')
@@ -100,8 +101,9 @@ export function openRoundTimer({ title, subtitle = '', kind = 'rounds', phases, 
       const up = t.phases.slice(st.idx + 1).find((x) => x.kind === 'work');
       const now_ = p.kind === 'work' ? p : up;
       pill.textContent = p.kind === 'log' ? 'Log the last one' : `${p.kind === 'work' ? '' : p.kind === 'lead' ? 'Get ready · ' : p.between === 'moves' ? 'Switch · ' : 'Rest · '}Move ${now_.move + 1} of ${moveCount}`;
+      if (single && p.kind !== 'log') pill.textContent = p.kind === 'work' ? 'As many reps as you can' : p.kind === 'lead' ? 'Get ready' : 'Rest';
       const then = p.kind === 'work' ? up : t.phases.slice(st.idx + 1).filter((x) => x.kind === 'work')[1];
-      nextB.textContent = then ? `${moveName(then)}${then.round !== now_.round ? `, round ${then.round}` : ''}` : 'Last one, then done';
+      nextB.textContent = then && single ? `${p.kind === 'work' && nx?.kind === 'rest' ? `Rest ${fmtHold(nx.secs)}, then set` : 'Set'} ${then.round}` : then ? `${moveName(then)}${then.round !== now_.round ? `, round ${then.round}` : ''}` : 'Last one, then done';
       root.classList.toggle('logging', p.kind === 'log');
       const lw = logMove ? lastWork(t, now) : null, lk = lw ? `${lw.round}:${lw.move}` : null;
       if (lk !== logKey) { logKey = lk; const el = lw ? logMove(lw.round, lw.move) : null; logBox.replaceChildren(...(el ? [el] : [])); logBox.hidden = !el; }

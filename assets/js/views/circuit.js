@@ -394,14 +394,20 @@ export function moveLog({ b, round, move, save, workoutId }) {
   for (let x = 0; x <= r; x++) b.grid[x] ||= b.items.map(() => '');
   const c = compare(b.cid ? infoData.get(b.cid) : null, b, workoutId), ref = c.lastSame || c.last;
   const ph = ref?.grid?.[r]?.[move] ?? (r ? readVal(it, b.grid[r - 1]?.[move]) : null);
+  return countField({ it, where: `round ${round}`, value: b.grid[r][move], hint: ph, onPut: (v) => { b.grid[r][move] = v; save(); } });
+}
+
+/** The timer's reps box: a name, minus, a number and plus. An empty box steps from its grey hint. */
+export function countField({ it, where, value, hint = null, onPut }) {
   const by = it.unit === 's' || it.unit === 'm' ? 5 : 1;
-  const inp = h('input', { class: 'circ-num', inputmode: 'numeric', autocomplete: 'off', value: b.grid[r][move] ?? '', placeholder: ph != null ? fmt0(ph) : '', 'aria-label': `${it.name}, ${UNIT_SHORT[it.unit] || 'Reps'}, round ${round}` });
-  const put = (v) => { b.grid[r][move] = v; save(); };
+  let cur = value ?? '';
+  const inp = h('input', { class: 'circ-num', inputmode: 'numeric', autocomplete: 'off', value: cur, placeholder: hint != null ? fmt0(hint) : '', 'aria-label': `${it.name}, ${UNIT_SHORT[it.unit] || 'Reps'}, ${where}` });
+  const put = (v) => { cur = v; onPut(v); };
   inp.addEventListener('input', () => put(it.unit === 's' ? inp.value : inp.value.replace(/[^\d.,]/g, '')));
   if (it.unit === 's') inp.addEventListener('blur', () => { const v = parseHold(inp.value); if (v) { inp.value = String(v); put(String(v)); } });
-  const step = (d) => { inp.value = String(Math.max(0, (readVal(it, b.grid[r][move]) ?? ph ?? 0) + d)); put(inp.value); };
+  const step = (d) => { inp.value = String(Math.max(0, (readVal(it, cur) ?? hint ?? 0) + d)); put(inp.value); };
   return h('div', { class: 'run-log-in' },
-    h('div', { class: 'main' }, h('span', { class: 'tiny' }, `${UNIT_SHORT[it.unit] || 'Reps'} done, round ${round}`), h('b', null, it.name)),
+    h('div', { class: 'main' }, h('span', { class: 'tiny' }, `${UNIT_SHORT[it.unit] || 'Reps'} done, ${where}`), h('b', null, it.name)),
     h('div', { class: 'circ-step' },
       h('button', { type: 'button', 'aria-label': `${by} fewer, ${it.name}`, onclick: () => step(-by) }, icon('minus', 20)), inp,
       h('button', { type: 'button', 'aria-label': `${by} more, ${it.name}`, onclick: () => step(by) }, icon('plus', 20))));

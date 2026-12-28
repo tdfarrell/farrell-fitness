@@ -977,6 +977,9 @@ button.nut-row:hover .title { color: var(--primary); }
 .run-log .main { display: flex; flex-direction: column; } .run-log .main .tiny { color: #4E5B69; } .run-log .main b { font-weight: 600; line-height: 1.2; }
 .run-log .circ-step { background: #fff; border-color: #C9D2DC; } .run-log .circ-step button { color: #00275B; } .run-log .circ-num { color: #16202B; } .run-log .circ-num::placeholder { color: #4E5B69; }
 .round-run.logging .run-ring, .round-run.logging .run-next, .round-run.logging .run-ctl .outline-light { display: none; } .round-run.logging .run-ctl { grid-template-columns: 1fr; margin-top: auto; }
+.pick-row { flex-direction: row; } .pick-row:has(input:checked) { outline: 2px solid var(--primary); }
+.set-times .input { flex: none; height: 46px; min-height: 46px; }
+.set-timer { display: flex; flex-direction: column; gap: 8px; margin: 4px 0; }
 .circ-move .circ-time { flex: none; width: 84px; height: 40px; margin: 4px 0 10px; }
 @media (max-height: 760px) { .round-run.stations { gap: 10px; } .round-run.stations .run-ring { width: 130px; } .round-run.stations .run-num b { font-size: 40px; } .round-run.stations .run-mv b { font-size: 24px; } .round-run.stations .run-next { padding: 8px 14px; } }
 .run-ctl { display: grid; grid-template-columns: 1fr 1.4fr 1fr; gap: 10px; }

@@ -11,7 +11,7 @@ import { CATEGORIES, MEASURES, LOAD_TYPES, LOAD_NAME, EQUIPMENT_ALL, EQUIPMENT_C
   rowToSet, rowFilled, setToRow, setText, bands as myBands, heightUnit } from '../exmodel.js';
 import { openRoundTimer } from './roundtimer.js';
 import { stationPhases, roundPhases, emomPhases, amrapPhases, forTimePhases } from '../rounds.js';
-import { circuitSheet, circuitCard, entryPanel, moveLog, showUnfinished, workFor, rowsFor, timingText, loadFor, gearText, savedCircuit, renderCircuitHistory, dropCircuitInfo, circuitLine, circuitMoveCard, equipFilter, byEquip } from './circuit.js';
+import { circuitSheet, circuitCard, entryPanel, moveLog, countField, showUnfinished, workFor, rowsFor, timingText, loadFor, gearText, savedCircuit, renderCircuitHistory, dropCircuitInfo, circuitLine, circuitMoveCard, unitOf, equipFilter, byEquip } from './circuit.js';
 
 const ACTIVE_KEY = 'ff_active_workout_v1';
 const histCache = new Map();
@@ -118,6 +118,14 @@ function chipGroup(options, selected, { multi = false, label, onChange }) {
 
 const HOLDS = [20, 30, 45, 60, 90];
 export const isTimed = (ex) => ex?.measure === 'time';
+/** Time per set (as many reps as you can in a set time) works for anything counted in reps. */
+const canTimeSets = (ex) => !!ex && !isTimed(ex) && measuresOf(ex).includes('reps');
+const SET_TIMER = { work_s: 60, rest_s: 60 };
+const setTimerText = (t) => `${fmtHold(t.work_s)} a set${t.rest_s ? `, ${fmtHold(t.rest_s)} rest` : ', no rest'}`;
+/** The two time boxes for time per set; they write into `t`. */
+const setTimerFields = (t, onChange) => h('div', { class: 'grid-2 set-times' }, [['work_s', 'Time per set, m:ss'], ['rest_s', 'Rest between sets']].map(([k, label]) =>
+  h('label', { class: 'field' }, label, h('input', { class: 'input', inputmode: 'text', value: fmtHold(t[k]) || '0:00', 'aria-label': label,
+    oninput: (e) => { const v = parseHold(e.target.value); if (k === 'rest_s') t[k] = v || 0; else if (v) t[k] = v; onChange?.(); }, onblur: (e) => { e.target.value = fmtHold(t[k]) || '0:00'; } }))));
 /** "0:45" or "0:52 at +25 lb". */
 const holdText = (s, short = false) => `${fmtHold(s.duration_s) || '-'}${s.weight_kg ? ` at +${liftDisplay(s.weight_kg)}${short ? '' : ` ${wUnit()}`}` : ''}`;
 
@@ -240,11 +248,33 @@ export function warmupRamp(work, equipment) {
   return out;
 }
 
+/**
+ * A time-per-move circuit from routine exercises: as many rounds as the most sets any of them has, each move with
+ * its own time (its time per set, or a hold's length) and the weight of its first working set (last time's when none is planned, 0 for a move done without weight).
+ */
+function circuitFromItems(picked, byId) {
+  const mode = (xs) => [...new Set(xs)].sort((a, b) => xs.filter(x => x === b).length - xs.filter(x => x === a).length)[0];
+  const rows = picked.map(it => {
+    const ex = byId[it.id], work = it.sets.filter(s => !s.warmup);
+    const w = parseFloat(String(work.find(s => s.w !== '')?.w ?? '').replace(',', '.'));
+    return { ex, sets: work.length, secs: it.timer?.work_s || (isTimed(ex) ? parseHold(work[0]?.t) || ex.hold_s : null) || null, kg: w > 0 ? fromDisplayW(String(w)) : ex.last?.weight_kg || 0, equip: ex.equip_list?.[0] || ex.equipment };
+  });
+  const usual = mode(rows.map(x => x.secs).filter(Boolean)) || SET_TIMER.work_s;
+  const load = mode(rows.map(x => x.kg).filter(Boolean)) ?? null;
+  const gear = rows.map(x => x.equip).filter(e => EQUIPMENT_ALL.includes(e) && e !== 'Bodyweight');
+  const equip = mode(gear) || (load ? 'Weight plate' : 'Bodyweight');
+  const same = rows.every(x => Math.abs(x.kg - (load || 0)) < 0.05);
+  const rests = picked.map(it => it.timer?.rest_s).filter(x => x != null);
+  return { format: 'stations', name: '', rounds: Math.max(0, ...rows.map(x => x.sets)) || 3, work_s: usual, move_rest_s: 10, rest_s: rests.length ? Math.max(...rests) : SET_TIMER.rest_s, track: 'per_move',
+    equipment: equip, load_kg: load, same_load: same,
+    items: rows.map(x => ({ exercise_id: x.ex.id, name: x.ex.name, unit: unitOf(x.ex), ...(x.secs && x.secs !== usual ? { work_s: x.secs } : {}), ...(same ? {} : { load_kg: x.kg }) })) };
+}
+
 function editRoutine(r, exs, onDone) {
   const byId = Object.fromEntries(exs.map(e => [e.id, e]));
   // Each exercise with its planned sets in display units. No sets planned means the workout fills them from last time.
   const items = (r?.exercise_ids || []).map((id, i) => ({
-    id, open: false,
+    id, open: false, timer: r?.plan?.[i]?.timer ? { ...r.plan[i].timer } : null,
     sets: (r?.plan?.[i]?.sets || []).map(s => ({ w: s.weight_kg == null ? '' : liftDisplay(s.weight_kg), r: s.reps == null ? '' : String(s.reps), t: fmtHold(s.duration_s), warmup: !!s.warmup })),
   }));
   const timed = (it) => isTimed(byId[it.id]);
@@ -256,9 +286,11 @@ function editRoutine(r, exs, onDone) {
     body: (sheet) => {
       const nameIn = h('input', { id: 'rt-name', value: r?.name || '', required: true });
       const list = h('div', { class: 'stack routine-items', style: { gap: '10px' } });
+      let picking = null; // ticking exercises to combine into a circuit: a Set of items, in the order they're listed
       const workOf = (it) => Math.max(0, ...it.sets.filter(s => !s.warmup).map(s => parseFloat(s.w) || 0));
       const summary = (it) => {
         const work = it.sets.filter(s => !s.warmup);
+        if (it.timer) { const w = workOf(it); return `${work.length ? `${work.length} × ${fmtHold(it.timer.work_s)}, max reps` : `${fmtHold(it.timer.work_s)} a set, max reps, sets from last time`}${w ? ` at ${w}` : ''}`; }
         if (!work.length) return 'Sets from last time';
         if (timed(it)) {
           const ts = [...new Set(work.map(s => s.t || '-'))], w = workOf(it);
@@ -277,14 +309,17 @@ function editRoutine(r, exs, onDone) {
         it.open = true; draw();
       };
       // Rows carry their position as the key, so duplicates of one exercise reorder correctly.
-      const draw = () => list.replaceChildren(...items.map((it, i) => {
+      const draw = () => { drawPick(); list.replaceChildren(...items.map((it, i) => {
         const ex = byId[it.id];
         const name = ex?.name || 'Exercise';
+        if (picking) return h('label', { class: 'ritem check-row pick-row' },
+          h('input', { type: 'checkbox', checked: picking.has(it), disabled: !ex, 'aria-label': `Add ${name} to the circuit`, onchange: (e) => { if (e.target.checked) picking.add(it); else picking.delete(it); drawPick(); } }),
+          h('span', { class: 'main' }, h('span', { class: 'title' }, name), h('span', { class: 'small muted' }, summary(it))));
+        const sumEl = h('span', { class: 'small muted' }, summary(it));
         const head = h('div', { class: 'ritem-head' },
           gripHandle(name),
           h('button', { class: 'ritem-toggle', 'aria-expanded': String(it.open), onclick: () => { it.open = !it.open; draw(); } },
-            h('span', { class: 'title' }, name),
-            h('span', { class: 'small muted' }, summary(it))),
+            h('span', { class: 'title' }, name), sumEl),
           ex?.equipment ? h('span', { class: 'tag primary' }, ex.equipment) : null,
           h('button', { class: 'icon-btn', 'aria-label': `Remove ${name}`, onclick: () => { items.splice(i, 1); draw(); } }, icon('close', 18)));
         const body = [];
@@ -303,13 +338,16 @@ function editRoutine(r, exs, onDone) {
           body.push(h('button', { class: 'btn sm dashed', onclick: () => { const last = it.sets[it.sets.length - 1]; it.sets.push({ t: last?.t || fmtHold(ex?.hold_s), w: last?.w || '', r: '', warmup: false }); draw(); } }, 'Add set'));
         } else if (it.open) {
           let n = 0;
+          if (canTimeSets(ex)) body.push(h('label', { class: 'check-row' }, h('span', { class: 'main' }, h('span', { class: 'title' }, 'Time per set'), h('span', { class: 'tiny muted' }, 'As many reps as you can before the timer ends')),
+            h('input', { type: 'checkbox', role: 'switch', class: 'switch', 'aria-label': `Time per set for ${name}`, checked: !!it.timer, onchange: (e) => { it.timer = e.target.checked ? { ...SET_TIMER } : null; if (it.timer && !it.sets.some(s => !s.warmup)) it.sets.push(...Array.from({ length: 3 }, () => ({ w: '', r: '', warmup: false }))); draw(); } })));
+          if (it.timer) body.push(setTimerFields(it.timer, () => { sumEl.textContent = summary(it); }));
           body.push(h('div', { class: 'plan-grid head' }, h('span', null, 'Set'), h('span', null, wUnit()), h('span', null, 'Reps'), h('span')));
           it.sets.forEach((s, si) => {
             const label = s.warmup ? 'W' : String(++n);
             const wIn = h('input', { inputmode: 'decimal', value: s.w, 'aria-label': `${s.warmup ? 'Warm-up' : `Set ${label}`} weight in ${wUnit()}`, oninput: (e) => { s.w = e.target.value; } });
             const rIn = h('input', { inputmode: 'numeric', value: s.r, 'aria-label': `${s.warmup ? 'Warm-up' : `Set ${label}`} reps`, oninput: (e) => { s.r = e.target.value; } });
             body.push(h('div', { class: 'plan-grid' + (s.warmup ? ' warm' : '') },
-              h('span', { class: 'set-n' }, label), wIn, rIn,
+              h('span', { class: 'set-n' }, label), wIn, it.timer && !s.warmup ? h('span', { class: 'small muted', style: { textAlign: 'center' } }, 'Max') : rIn,
               h('button', { class: 'icon-btn', 'aria-label': `Remove ${s.warmup ? 'warm-up' : `set ${label}`}`, onclick: () => { it.sets.splice(si, 1); draw(); } }, icon('close', 16))));
           });
           body.push(h('div', { class: 'grid-2' },
@@ -321,7 +359,25 @@ function editRoutine(r, exs, onDone) {
           body.push(h('button', { class: 'btn sm soft', onclick: () => addRamp(it) }, icon('ramp', 16), `Add warm-ups from ${workOf(it)} ${wUnit()}`));
         }
         return h('section', { class: 'ritem sort-row', 'data-key': String(i), 'data-label': name }, head, ...body);
-      }));
+      })); };
+      const pickBox = h('div', { class: 'stack', style: { gap: '8px' } });
+      const makeCircuit = () => {
+        const chosen = items.filter(it => picking.has(it)), ids = chosen.map(it => it.id);
+        if (chosen.length < 2) { toast('Tick at least two exercises', 'error'); return; }
+        if (new Set(ids).size < ids.length) { toast('A circuit can have each exercise once. Untick the repeat.', 'error'); return; }
+        const before = items.indexOf(chosen[chosen.length - 1]) < chosen.length; // they were at the top of the routine
+        // The exercises leave the list only when the circuit is saved.
+        circuitSheet({ block: circuitFromItems(chosen, byId), title: 'New circuit', pick: pickExercise, onSave: (c) => {
+          chosen.forEach(it => items.splice(items.indexOf(it), 1));
+          circuits.push({ ...c, first: before && items.length > 0 }); picking = null; draw(); drawCircuits();
+          toast('Circuit made. Save the routine to keep it.');
+        } });
+      };
+      const drawPick = () => pickBox.replaceChildren(...(picking ? [
+        h('p', { class: 'note small' }, 'Tick the exercises, in the order shown. Times, sets and weights carry over; warm-ups and planned reps don\'t.'),
+        h('div', { class: 'grid-2' }, h('button', { class: 'btn', onclick: () => { picking = null; draw(); } }, 'Cancel'),
+          h('button', { class: 'btn primary', disabled: picking.size < 2, onclick: makeCircuit }, picking.size ? `Make circuit (${picking.size})` : 'Make circuit'))]
+        : items.length > 1 ? [h('button', { class: 'btn block', onclick: () => { picking = new Set(); draw(); } }, icon('check', 18), 'Make a circuit from these')] : []));
       makeSortable(list, { onChange: (keys) => { const next = keys.map(k => items[+k]); items.splice(0, items.length, ...next); draw(); } });
       draw();
       const circList = h('div', { class: 'stack', style: { gap: '10px' } });
@@ -338,17 +394,22 @@ function editRoutine(r, exs, onDone) {
       sheet.body.append(
         h('label', { class: 'field', for: 'rt-name' }, 'Name', nameIn),
         h('p', { class: 'note small' }, 'Tap an exercise to plan its sets and warm-ups. Drag the handle to change the order.'),
-        list,
+        list, pickBox,
         h('button', { class: 'btn block', onclick: () => pickExercise((ex) => { items.push({ id: ex.id, open: false, sets: [] }); draw(); }) }, 'Add exercise'),
+        h('button', { class: 'btn block', onclick: () => pickExercise((ex) => {
+          byId[ex.id] ??= ex;
+          if (!canTimeSets(ex)) toast(`${ex.name} isn't counted in reps, so it's added the usual way`);
+          items.push(canTimeSets(ex) ? { id: ex.id, open: true, timer: { ...SET_TIMER }, sets: Array.from({ length: 3 }, () => ({ w: '', r: '', warmup: false })) } : { id: ex.id, open: false, sets: [] }); draw();
+        }) }, icon('timer', 18), 'Add a time per set exercise'),
         circList,
         h('button', { class: 'btn block', onclick: () => circuitSheet({ pick: pickExercise, onSave: (c) => { circuits.push({ ...c, first: false }); drawCircuits(); } }) }, icon('timer', 18), 'Add a timed circuit'),
         h('button', { class: 'btn primary block', onclick: async () => {
           if (!nameIn.value.trim()) { toast('Name the routine', 'error'); return; }
           if (!items.length && !circuits.length) { toast('Add an exercise or a circuit', 'error'); return; }
           const kgOf = (v) => (v === '' || v == null ? null : fromDisplayW(String(v).replace(',', '.')));
-          const plan = items.some(it => it.sets.length) ? items.map(it => ({ sets: timed(it)
+          const plan = items.some(it => it.sets.length || it.timer) ? items.map(it => ({ ...(it.timer ? { timer: it.timer } : {}), sets: timed(it)
             ? it.sets.filter(s => parseHold(s.t) || s.w !== '').map(s => ({ duration_s: parseHold(s.t), weight_kg: kgOf(s.w), reps: null, warmup: false }))
-            : it.sets.filter(s => s.w !== '' || s.r !== '').map(s => ({ weight_kg: kgOf(s.w), reps: s.r === '' ? null : parseInt(s.r, 10), warmup: s.warmup })) })) : null;
+            : it.sets.filter(s => s.w !== '' || s.r !== '' || (it.timer && !s.warmup)).map(s => ({ weight_kg: kgOf(s.w), reps: s.r === '' || (it.timer && !s.warmup) ? null : parseInt(s.r, 10), warmup: s.warmup })) })) : null;
           const blocks = circuits.map(({ first, grid, totals, timer, done, id, ...c }) => ({ ...c, at: first ? 0 : items.length }));
           await post('routines/save', { id: r?.id, name: nameIn.value, exercise_ids: items.map(it => it.id), plan, blocks });
           sheet.close(); toast('Routine saved'); onDone?.();
@@ -462,11 +523,12 @@ async function startWorkout(root, routineId, { noWarm = false, cooldown = null }
   let name = 'Workout';
   let ids = [];
   let plan = [];
+  const timers = [];
   // A training block running for this routine adjusts its planned sets for the week.
   let blockNow = null;
   if (routineId) {
     const r = (await get('routines')).routines.find(x => x.id === +routineId);
-    if (r) { name = r.name; r.exercise_ids.forEach((id, i) => { if (byId[id]) { ids.push(id); plan.push(r.plan?.[i]?.sets || []); } }); }
+    if (r) { name = r.name; r.exercise_ids.forEach((id, i) => { if (byId[id]) { ids.push(id); plan.push(r.plan?.[i]?.sets || []); timers.push(r.plan?.[i]?.timer || null); } }); }
     try { const { active } = await get('blocks'); if (active && active.routine_ids.includes(+routineId)) blockNow = active.now; } catch {}
   }
   const { applyBlock } = blockNow ? await import('./blocks.js') : { applyBlock: (x) => x };
@@ -481,6 +543,7 @@ async function startWorkout(root, routineId, { noWarm = false, cooldown = null }
     }
     return entryFor(def, applyBlock(plan[i].map(s => blankSet({ weight: kg(s), reps: s.reps == null ? '' : String(s.reps), warmup: !!s.warmup })), blockNow));
   }));
+  entries.forEach((e, i) => { if (timers[i] && canTimeSets(e)) e.timer = { ...timers[i] }; });
   const blocks = [];
   if (routineId) {
     const r = (await get('routines')).routines.find(x => x.id === +routineId);
@@ -628,7 +691,62 @@ function renderActive(root) {
     const c = cardType(ex) === 'timed' || (isTimed(ex) && cardType(ex) !== 'generic') ? timedCard(ex, xi) : cardType(ex) === 'generic' ? genericCard(ex, xi) : exerciseCard(ex, xi);
     const h2 = c.querySelector('h2');
     if (h2 && label) h2.textContent = `${label} · ${ex.name}`;
+    if (ex.timer) c.querySelector('.card-head').after(setTimerRow(ex, xi));
     return c;
+  };
+  /* ----- time per set: as many reps as you can before the timer ends ----- */
+  const setTimerRow = (ex, xi) => {
+    const left = ex.sets.some(s => !s.warmup && !s.done);
+    return h('div', { class: 'set-timer' },
+      h('button', { class: 'circ-gear', 'aria-label': `${setTimerText(ex.timer)}. Change`, onclick: () => setTimerSheet(ex) }, h('span', null, setTimerText(ex.timer)),
+        h('span', { class: 'small', style: { color: 'var(--primary)', fontWeight: 600 } }, 'Change')),
+      left ? h('button', { class: 'btn kcal block', onclick: () => runSets(ex) }, icon('timer', 18), ex.run ? 'Back to the timer' : ex.sets.some(s => !s.warmup && s.done) ? 'Time the sets left' : 'Start the timer') : null);
+  };
+  const setTimerSheet = (ex) => {
+    const t = { ...(ex.timer || SET_TIMER) };
+    const sh = openSheet({ title: 'Time per set', body: h('div', { class: 'stack' },
+      h('p', { class: 'note small' }, 'The timer runs each set: as many reps as you can, log them during the rest, then the next set.'),
+      setTimerFields(t),
+      h('button', { class: 'btn primary block', onclick: () => { ex.timer = t; ex.run = null; save(); sh.close(); drawCards(); } }, 'Use for this workout'),
+      ex.timer ? h('button', { class: 'btn block', onclick: () => { ex.timer = null; ex.run = null; save(); sh.close(); drawCards(); } }, 'Turn off') : null) });
+  };
+  /** Runs the working sets that aren't done yet. Logging a set's reps marks it done, with last time's weight if none was entered. */
+  const runSets = (ex) => {
+    const sis = ex.run?.sis || ex.sets.map((s, i) => (!s.warmup && !s.done ? i : -1)).filter(i => i >= 0);
+    if (!sis.length) return;
+    const timerState = ex.run?.t || null;
+    const work = ex.sets.map((s, i) => (s.warmup ? -1 : i)).filter(i => i >= 0);
+    const at = (round) => ex.sets[sis[round - 1]];
+    const nth = (round) => work.indexOf(sis[round - 1]) + 1;
+    const load = (s) => {
+      if (!s) return '';
+      const band = s.band || s._ph?.band, level = s.level || s._ph?.level, kg = s.weight || s._phW || s._ph?.weight;
+      return band || (level ? `Level ${level}` : kg ? `${kg} ${wUnit()}` : '');
+    };
+    stopRest(); drawRest();
+    openRoundTimer({ title: ex.name, subtitle: setTimerText(ex.timer), kind: 'stations', single: true,
+      phases: stationPhases({ rounds: sis.length, works: [ex.timer.work_s], rest: ex.timer.rest_s || 0 }), saved: timerState,
+      onChange: (t) => { ex.run = t ? { t, sis } : null; save(); },
+      moves: (round) => [{ name: ex.name, detail: load(at(round)) }],
+      logMove: (round) => {
+        const s = at(round);
+        if (!s) return null;
+        const hint = s._phR ?? s._ph?.reps;
+        return countField({ it: { name: ex.name, unit: 'reps' }, where: `set ${nth(round)}`, value: s.reps, hint: hint == null || hint === '' ? null : +hint, onPut: (v) => {
+          s.reps = v; s.done = parseInt(v, 10) > 0;
+          if (s.done) {
+            if (!s.weight && s._phW) s.weight = s._phW;
+            for (const k of ['weight', 'band', 'level']) if (!s[k] && s._ph?.[k]) s[k] = s._ph[k];
+          }
+          save();
+        } });
+      },
+      onFinish: async ({ early }) => {
+        ex.run = null; save(); drawCards();
+        const logged = sis.map(i => ex.sets[i]).filter(s => s?.done);
+        if (logged.length && !early) startRest();
+        if (cardType(ex) === 'reps') for (const s of logged) await checkRecord(w, ex, s, save);
+      } });
   };
   const drawCards = () => {
     holdUI.inline = null;
@@ -1148,7 +1266,7 @@ function renderActive(root) {
   const blockTitle = (b) => (!b ? 'Block' : `${(b.items || []).map(i => i.name).join(' + ') || b.format}, ${{ emom: 'EMOM', amrap: 'AMRAP', intervals: 'intervals', rounds: 'rounds', fortime: 'for time' }[b.format] || b.format}`);
   const nextBlockId = () => { for (let i = 0; i < 26 * 27; i++) { const id = i < 26 ? String.fromCharCode(65 + i) : String.fromCharCode(64 + Math.floor(i / 26)) + String.fromCharCode(65 + (i % 26)); if (!w.blocks.some(b => b.id === id)) return id; } return 'ZZ'; };
   const FORMATS = [
-    ['straight', 'Straight sets', 'One exercise, rest between sets'], ['superset', 'Superset', 'Two exercises back to back, then rest'],
+    ['straight', 'Straight sets', 'One exercise, rest between sets'], ['timeset', 'Time per set', 'One exercise, as many reps as you can in a set time'], ['superset', 'Superset', 'Two exercises back to back, then rest'],
     ['circuit', 'Circuit', '3 or more exercises in a loop, set rounds'], ['emom', 'EMOM', 'A task at the top of every minute'],
     ['amrap', 'AMRAP', 'As many rounds as possible in a time cap'], ['intervals', 'Intervals', 'Work and rest on a timer, Tabata included'],
     ['rounds', 'Rounds', 'Boxing-style rounds with rest between'], ['fortime', 'For time', 'Finish the work as fast as you can'],
@@ -1156,7 +1274,7 @@ function renderActive(root) {
   /** Add a block: straight sets, a superset or circuit, or a timed format. */
   const formatSheet = () => {
     let fmt = 'straight';
-    const cfg = { rounds: 3, rest_s: 90, minutes: 8, every_s: 60, cap_min: 12, work_s: 180, rest_r: 60, irounds: 8, iwork: 20, irest: 10, cap_ft: '' };
+    const cfg = { rounds: 3, rest_s: 90, minutes: 8, every_s: 60, cap_min: 12, work_s: 180, rest_r: 60, irounds: 8, iwork: 20, irest: 10, cap_ft: '', tsets: 3, twork: 60, trest: 60 };
     let items = [];
     const UNITS = [['reps', 'reps'], ['cal', 'cal'], ['m', 'metres'], ['s', 'seconds']];
     openSheet({
@@ -1180,6 +1298,7 @@ function renderActive(root) {
         const settings = () => {
           switch (fmt) {
             case 'straight': return [h('p', { class: 'note small' }, 'Pick the exercise. Sets fill from last time.')];
+            case 'timeset': return [num('tsets', 'Sets'), num('twork', 'Time per set', null, 'seconds'), num('trest', 'Rest between sets', null, 'seconds')];
             case 'superset': case 'circuit': return [itemRows(false), num('rounds', 'Rounds'), num('rest_s', 'Rest after the last exercise', null, 'seconds'),
               h('p', { class: 'tiny muted' }, fmt === 'superset' ? 'Two exercises back to back. Rest comes after the second.' : 'Three or more in a loop. Rest comes after the last one.')];
             case 'emom': return [itemRows(true), num('minutes', 'Minutes'), num('every_s', 'Every', 'seconds, 60 for a minute', 's'),
@@ -1195,6 +1314,16 @@ function renderActive(root) {
         };
         const create = async () => {
           if (fmt === 'straight') { pickExercise(async (ex) => { w.exercises.push(await newEntry(ex)); save(); sheet.close(); drawCards(); }); return; }
+          if (fmt === 'timeset') {
+            const v = (k, d) => { const x = parseInt(cfg[k], 10); return Number.isFinite(x) && x >= 0 ? x : d; };
+            pickExercise(async (ex) => {
+              const e = await newEntry(ex);
+              if (canTimeSets(e)) { e.sets = blankSets(ex, Math.min(20, Math.max(1, v('tsets', 3)))); e.timer = { work_s: Math.max(5, v('twork', 60)), rest_s: v('trest', 60) }; }
+              else toast(`${ex.name} isn't counted in reps, so it's added the usual way`);
+              w.exercises.push(e); save(); sheet.close(); drawCards();
+            });
+            return;
+          }
           const need = fmt === 'superset' ? 2 : fmt === 'circuit' ? 3 : 1;
           if (items.length < need) { toast(fmt === 'superset' ? 'Add two exercises' : fmt === 'circuit' ? 'Add at least three exercises' : 'Add an exercise', 'error'); return; }
           const id = nextBlockId();
@@ -1227,7 +1356,7 @@ function renderActive(root) {
             onclick: () => { fmt = k; if (k === 'circuit') cfg.rest_s = 120; if (k === 'superset') cfg.rest_s = 90; draw(); } },
             h('span', { class: 'lc-ring', 'aria-hidden': 'true' }), h('span', { class: 'main' }, h('span', { class: 'title' }, n), h('span', { class: 'tiny muted' }, d))))),
           h('div', { class: 'stack', style: { gap: '12px' } }, ...settings()),
-          h('button', { class: 'btn primary block', onclick: create }, fmt === 'straight' ? 'Pick the exercise' : `Add ${FORMATS.find(f => f[0] === fmt)[1].toLowerCase()} block`));
+          h('button', { class: 'btn primary block', onclick: create }, fmt === 'straight' || fmt === 'timeset' ? 'Pick the exercise' : `Add ${FORMATS.find(f => f[0] === fmt)[1].toLowerCase()} block`));
         draw();
         sheet.body.append(box);
       },
@@ -1237,8 +1366,8 @@ function renderActive(root) {
   const setMenu = (ex, si) => {
     const s = ex.sets[si];
     const sh = openSheet({ title: 'Set options', body: h('div', { class: 'stack' },
-      h('button', { class: 'btn block', onclick: () => { s.warmup = !s.warmup; save(); sh.close(); drawCards(); } }, s.warmup ? 'Make it a working set' : 'Mark as warm-up'),
-      h('button', { class: 'btn block danger', onclick: () => { if (w.hold && w.exercises[w.hold.xi] === ex) endHold(false); ex.sets.splice(si, 1); save(); sh.close(); drawCards(); } }, 'Delete set')) });
+      h('button', { class: 'btn block', onclick: () => { s.warmup = !s.warmup; ex.run = null; save(); sh.close(); drawCards(); } }, s.warmup ? 'Make it a working set' : 'Mark as warm-up'),
+      h('button', { class: 'btn block danger', onclick: () => { if (w.hold && w.exercises[w.hold.xi] === ex) endHold(false); ex.sets.splice(si, 1); ex.run = null; save(); sh.close(); drawCards(); } }, 'Delete set')) });
   };
   const exerciseMenu = (xi) => {
     const ex = w.exercises[xi];
@@ -1267,13 +1396,15 @@ function renderActive(root) {
         const ramp = warmupRamp(work, all.find(e => e.id === ex.exercise_id)?.equipment);
         if (!ramp.length) { toast('Enter a working weight first', 'error'); return; }
         ex.sets.unshift(...ramp.map(r => ({ weight: String(r.w), reps: String(r.r), warmup: true, done: false })));
-        save(); drawCards();
+        ex.run = null; save(); drawCards();
       } }, 'Add warm-ups'),
+      canTimeSets(ex) && !['superset', 'circuit'].includes(blockOf(ex.block)?.format) ? h('button', { class: 'btn block', onclick: () => { sh.close(); setTimerSheet(ex); } }, icon('timer', 18), ex.timer ? 'Change time per set' : 'Time per set') : null,
       h('button', { class: 'btn block', onclick: () => { sh.close(); pickExercise(async (n) => {
         if (w.hold?.xi === xi) endHold(false);
         // Same kind of sets: keep them. Reps to time (or back): start fresh with as many sets.
         const entry = !isTimed(n) && !isTimed(ex) ? entryFor(n, ex.sets.map(s => ({ ...s, done: false })))
           : await newEntry(n, Math.max(1, ex.sets.filter(s => !s.warmup && s.side !== 'R').length));
+        if (ex.timer && canTimeSets(entry)) entry.timer = ex.timer;
         w.exercises[xi] = entry; save(); drawCards();
       }); } }, 'Replace exercise'),
       h('button', { class: 'btn block danger', onclick: () => { if (w.hold?.xi === xi) endHold(false); else if (w.hold && w.hold.xi > xi) w.hold.xi--; w.exercises.splice(xi, 1); save(); sh.close(); drawCards(); } }, 'Remove exercise')) });
