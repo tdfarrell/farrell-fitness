@@ -1,7 +1,7 @@
 // Circuits: a timed block (rounds with rest, EMOM, AMRAP or for time) that records each move's reps (or time,
 // calories, metres) in every round, with one weight and the equipment. Each round of each move saves as a normal
 // set (with its round number and equipment), so the move's history, volume and muscles include it.
-// This module has the setup sheet, the logger card with its rounds grid, the between-rounds entry panel for
+// This module has the setup sheet, the logger card (one round at a time), the between-rounds entry panel for
 // the round timer, and the circuit history screen (#/train/circuit/<id>).
 import { h, icon, fmt0, shortDate, relDay, relDayLc, openSheet, toast } from '../ui.js';
 import { get } from '../api.js';
@@ -195,108 +195,163 @@ const hasRow = (b, r) => (b.track === 'total' ? num(b.totals?.[r]) != null : (b.
 const lastRowTotal = (last, r) => (last ? last.round_totals?.[r] ?? null : null);
 const diffText = (d) => (d > 0 ? `+${fmt0(d)} vs last` : d < 0 ? `${fmt0(d)} vs last` : 'same as last');
 
+const openRound = new WeakMap(); // block -> the round showing in its card (screen state, so it isn't saved)
+const UNIT_SHORT = { reps: 'Reps', s: 'Seconds', cal: 'Calories', m: 'Metres' };
+const readVal = (it, v) => (it.unit === 's' ? parseHold(String(v ?? '')) || null : num(v));
+
 /**
- * The circuit in the live workout: equipment and weight, the rounds grid (rounds by moves) with last time's
- * numbers as placeholders, each round's total against last time, totals per move, and the best at this weight.
+ * The circuit in the live workout, one round at a time: a tab per round with its total, then every move by its
+ * full name with its weight and its count for that round. Last time's numbers (or the round before's) show in
+ * grey and can be filled in with one tap. Below: the round and circuit totals, and the best at this weight.
  */
 export function circuitCard({ b, label, save, redraw, startTimer, timerLabel, onMenu, workoutId }) {
   const items = b.items || [];
   const rows = rowsFor(b);
+  const perMove = b.track !== 'total';
+  const word = b.format === 'emom' ? 'Minute' : 'Round';
+  const hasLoad = b.equipment !== 'Bodyweight';
+  const canAdd = ['amrap', 'fortime'].includes(b.format);
   b.grid ||= []; b.totals ||= [];
   for (let r = 0; r < rows; r++) b.grid[r] ||= items.map(() => '');
   // Last time's numbers arrive once; the card redraws when they do.
   const data = b.cid ? infoData.get(b.cid) : null;
   if (b.cid && !data) circuitInfo(b.cid).then(() => redraw());
   const { last, best, lastSame } = compare(data, b, workoutId);
-  const totalCells = [], diffCells = [], moveCells = [];
-  let grandCell = null, banner = null;
+  const ref = lastSame || last;
+  // Opens on the round you left it on, else the first one with nothing in it.
+  let cur = openRound.get(b);
+  if (cur == null || cur >= rows) { cur = [...Array(rows).keys()].findIndex((r) => !hasRow(b, r)); if (cur < 0) cur = rows - 1; }
+  openRound.set(b, cur);
+
+  const gearLabel = () => { const differ = hasLoad && b.same_load === false && items.some((it) => Math.abs((loadFor(b, it) || 0) - (b.load_kg || 0)) >= 0.05);
+    return `${gearText(b.equipment, b.load_kg)}${differ ? ', some moves differ' : hasLoad ? ', every move' : ''}`; };
+  const gearEl = h('span', null, gearLabel());
+  const gearBtn = h('button', { class: 'circ-gear', onclick: () => gearSheet(b, () => { save(); redraw(); }) }, gearEl,
+    h('span', { class: 'small', style: { color: 'var(--primary)', fontWeight: 600 } }, 'Change'));
+  const paintGear = () => { gearEl.textContent = gearLabel(); gearBtn.setAttribute('aria-label', `Equipment and weight: ${gearLabel()}. Change`); };
+
+  const tabs = h('div', { class: 'circ-tabs', role: 'group', 'aria-label': `${word}s` });
+  const panel = h('div', { class: 'circ-moves', role: 'group' });
+  const roundLabel = h('span', { class: 'small muted' }), roundNum = h('b', { class: 'circ-grand' }), roundDiff = h('span', { class: 'circ-diff' });
+  const allNum = h('b', { class: 'circ-grand' });
+  const banner = h('div', { class: 'circ-banner', hidden: true });
+  let tabEls = [], doneEls = [], fillBtn = null;
+
   const paintTotals = () => {
     let grand = 0;
     for (let r = 0; r < rows; r++) {
-      const t = rowTotal(b, r); grand += t;
-      if (totalCells[r]) totalCells[r].textContent = hasRow(b, r) ? fmt0(t) : '-';
-      const lt = lastRowTotal(lastSame || last, r);
-      if (diffCells[r]) { diffCells[r].textContent = hasRow(b, r) && lt != null ? diffText(t - lt) : ''; diffCells[r].className = 'circ-diff ' + (hasRow(b, r) && lt != null ? (t > lt ? 'up' : t < lt ? 'down' : '') : ''); }
+      const t = rowTotal(b, r), has = hasRow(b, r); grand += t;
+      const tab = tabEls[r]; if (!tab) continue;
+      tab.lastChild.textContent = has ? fmt0(t) : '-';
+      tab.classList.toggle('has', has);
+      tab.setAttribute('aria-label', `${word} ${r + 1}, ${has ? `total ${fmt0(t)}` : 'nothing logged'}`);
     }
-    items.forEach((_, i) => { if (moveCells[i]) moveCells[i].textContent = fmt0(b.grid.reduce((a, row) => a + (num(row?.[i]) || 0), 0)); });
-    if (grandCell) grandCell.textContent = fmt0(grand);
-    if (banner) {
-      const doneRows = [...Array(rows).keys()].filter((r) => hasRow(b, r));
-      banner.hidden = !doneRows.length || !(lastSame || best);
-      if (doneRows.length && (lastSame || best)) {
-        const where = gearWords(b.equipment, b.load_kg);
-        const ref = best?.total || 0;
-        const isBest = grand > ref;
-        const all = doneRows.length === rows;
-        // Last time over the same rounds, so a half-done circuit compares fairly.
-        const lastPart = lastSame ? doneRows.reduce((a, r) => a + (lastSame.round_totals?.[r] || 0), 0) : null;
-        const d = lastPart == null ? null : grand - lastPart;
-        const vs = d == null ? null : `${d > 0 ? `${fmt0(d)} more than` : d < 0 ? `${fmt0(-d)} fewer than` : 'Same as'} ${relDayLc(lastSame.date)}${all ? '' : ` over ${doneRows.length === 1 ? 'round 1' : `rounds 1 to ${doneRows.length}`}`}`;
-        banner.className = 'circ-banner' + (isBest ? ' best' : '');
-        banner.replaceChildren(icon(isBest ? 'trophy' : 'target', 20),
-          h('span', { class: 'main' },
-            h('span', { class: 'title' }, isBest ? `New best at ${where}: ${fmt0(grand)}` : `Best at ${where}: ${fmt0(ref)}${all ? '' : `, ${fmt0(ref - grand)} to go`}`),
-            vs ? h('span', { class: 'small' }, vs) : null));
-      }
+    const has = hasRow(b, cur), t = rowTotal(b, cur), lt = lastRowTotal(ref, cur);
+    roundLabel.textContent = `${word} ${cur + 1}`;
+    roundNum.textContent = has ? fmt0(t) : '-';
+    roundDiff.textContent = has && lt != null ? diffText(t - lt) : '';
+    roundDiff.className = 'circ-diff ' + (has && lt != null ? (t > lt ? 'up' : t < lt ? 'down' : '') : '');
+    allNum.textContent = fmt0(grand);
+    items.forEach((it, i) => {
+      if (!doneEls[i]) return;
+      const vals = b.grid.slice(0, rows).map((row) => readVal(it, row?.[i])).filter((v) => v != null);
+      const show = (v) => (it.unit === 's' ? fmtHold(v) : fmt0(v));
+      doneEls[i].textContent = vals.length > 1 ? `${show(vals.reduce((x, v) => x + v, 0))} so far (${vals.map(show).join(', ')})` : '';
+    });
+    if (fillBtn) fillBtn.hidden = !blanks().length;
+    const doneRows = [...Array(rows).keys()].filter((r) => hasRow(b, r));
+    banner.hidden = !doneRows.length || !(lastSame || best);
+    if (!banner.hidden) {
+      const where = gearWords(b.equipment, b.load_kg);
+      const top = best?.total || 0;
+      const isBest = grand > top;
+      const all = doneRows.length === rows;
+      // Last time over the same rounds, so a half-done circuit compares fairly.
+      const lastPart = lastSame ? doneRows.reduce((a, r) => a + (lastSame.round_totals?.[r] || 0), 0) : null;
+      const d = lastPart == null ? null : grand - lastPart;
+      const vs = d == null ? null : `${d > 0 ? `${fmt0(d)} more than` : d < 0 ? `${fmt0(-d)} fewer than` : 'Same as'} ${relDayLc(lastSame.date)}${all ? '' : ` over ${doneRows.length === 1 ? 'round 1' : `rounds 1 to ${doneRows.length}`}`}`;
+      banner.className = 'circ-banner' + (isBest ? ' best' : '');
+      banner.replaceChildren(icon(isBest ? 'trophy' : 'target', 20),
+        h('span', { class: 'main' },
+          h('span', { class: 'title' }, isBest ? `New best at ${where}: ${fmt0(grand)}` : `Best at ${where}: ${fmt0(top)}${all ? '' : `, ${fmt0(top - grand)} to go`}`),
+          vs ? h('span', { class: 'small' }, vs) : null));
     }
   };
-  const cell = (r, i) => {
-    const it = items[i];
-    const ph = (lastSame || last)?.grid?.[r]?.[i];
-    const inp = h('input', { class: 'circ-cell', inputmode: it.unit === 's' ? 'numeric' : 'decimal', value: b.grid[r][i] ?? '', placeholder: ph != null ? (it.unit === 's' ? fmtHold(ph) : fmt0(ph)) : '',
-      'aria-label': `${it.name}, ${b.format === 'emom' ? 'minute' : 'round'} ${r + 1}${ph != null ? `, last time ${ph}` : ''}` });
-    inp.addEventListener('input', () => { b.grid[r][i] = it.unit === 's' ? inp.value : inp.value.replace(/[^\d.,]/g, ''); save(); paintTotals(); });
-    if (it.unit === 's') inp.addEventListener('blur', () => { const v = parseHold(inp.value); if (v) { inp.value = String(v); b.grid[r][i] = String(v); save(); paintTotals(); } });
-    return inp;
+
+  /** The grey number for a field: last time's for this round, else what you did in the round before. */
+  const hint = (i) => (perMove ? ref?.grid?.[cur]?.[i] ?? (cur ? readVal(items[i], b.grid[cur - 1]?.[i]) : null)
+    : lastRowTotal(ref, cur) ?? (cur ? num(b.totals[cur - 1]) : null));
+  const raw = (i) => (perMove ? b.grid[cur][i] : b.totals[cur]);
+  const blanks = () => (perMove ? items.map((_, i) => i) : [0]).filter((i) => (raw(i) === '' || raw(i) == null) && hint(i) != null);
+  const put = (i, v) => { if (perMove) b.grid[cur][i] = v; else b.totals[cur] = v; save(); paintTotals(); };
+
+  /** Minus, a big number field, plus. An empty field steps from its grey number. */
+  const counter = (it, i) => {
+    const ph = hint(i), by = it.unit === 's' || it.unit === 'm' ? 5 : 1;
+    const inp = h('input', { class: 'circ-num', inputmode: it.unit === 's' || !perMove ? 'numeric' : 'decimal', value: raw(i) ?? '', autocomplete: 'off',
+      placeholder: ph != null ? (it.unit === 's' ? fmtHold(ph) : fmt0(ph)) : '', 'aria-label': `${it.name}, ${UNIT_SHORT[it.unit] || 'Reps'}, ${word.toLowerCase()} ${cur + 1}` });
+    inp.addEventListener('input', () => put(i, !perMove ? inp.value.replace(/[^\d]/g, '') : it.unit === 's' ? inp.value : inp.value.replace(/[^\d.,]/g, '')));
+    if (it.unit === 's') inp.addEventListener('blur', () => { const v = parseHold(inp.value); if (v) { inp.value = String(v); put(i, String(v)); } });
+    const step = (d) => { inp.value = String(Math.max(0, (readVal(it, raw(i)) ?? hint(i) ?? 0) + d)); put(i, inp.value); };
+    return h('div', { class: 'circ-f' }, h('span', { class: 'circ-lbl', 'aria-hidden': 'true' }, UNIT_SHORT[it.unit] || 'Reps'),
+      h('div', { class: 'circ-step' },
+        h('button', { type: 'button', 'aria-label': `${by} fewer, ${it.name}`, onclick: () => step(-by) }, icon('minus', 20)), inp,
+        h('button', { type: 'button', 'aria-label': `${by} more, ${it.name}`, onclick: () => step(by) }, icon('plus', 20))));
   };
-  const totalInput = (r) => {
-    const lt = lastRowTotal(lastSame || last, r);
-    const inp = h('input', { class: 'circ-cell wide', inputmode: 'numeric', value: b.totals[r] ?? '', placeholder: lt != null ? fmt0(lt) : '', 'aria-label': `Round ${r + 1} total` });
-    inp.addEventListener('input', () => { b.totals[r] = inp.value.replace(/[^\d]/g, ''); save(); paintTotals(); });
-    return inp;
+  /** A move's own weight for this workout. It covers every round; emptied, the move goes back to the circuit's weight. */
+  const weight = (it) => {
+    const own = b.same_load === false && it.load_kg != null;
+    const inp = h('input', { class: 'circ-num', inputmode: 'decimal', autocomplete: 'off', value: own ? String(liftDisplay(it.load_kg)) : b.load_kg != null ? String(liftDisplay(b.load_kg)) : '',
+      'aria-label': `${it.name}, weight in ${wUnit()}, every round` });
+    inp.addEventListener('input', () => {
+      if (b.same_load !== false) { b.same_load = false; items.forEach((x) => { x.load_kg = null; }); }
+      const v = num(inp.value); it.load_kg = v == null ? null : fromDisplayW(String(v)); save(); paintGear();
+    });
+    inp.addEventListener('blur', () => { if (inp.value.trim() === '' && b.load_kg != null) inp.value = String(liftDisplay(b.load_kg)); });
+    return h('div', { class: 'circ-f wt' }, h('span', { class: 'circ-lbl', 'aria-hidden': 'true' }, `Weight, ${wUnit()}`), inp);
   };
-  const perMove = b.track !== 'total';
-  const cols = perMove ? `34px repeat(${items.length}, minmax(40px, 1fr)) minmax(54px, auto)` : '34px 1fr minmax(70px, auto)';
-  const head = h('div', { class: 'circ-row head', role: 'row', style: { gridTemplateColumns: cols } },
-    h('span', { role: 'columnheader' }, b.format === 'emom' ? 'Min' : 'Round'),
-    ...(perMove ? items.map((it) => h('span', { role: 'columnheader', class: 'c', title: it.name }, short(it.name))) : [h('span', { role: 'columnheader' }, 'Total reps')]),
-    h('span', { role: 'columnheader', class: 'r' }, perMove ? 'Total' : ''));
-  const body = [];
-  for (let r = 0; r < rows; r++) {
-    const tc = h('span', { class: 'circ-total' }); const dc = h('span', { class: 'circ-diff' });
-    totalCells[r] = tc; diffCells[r] = dc;
-    body.push(h('div', { class: 'circ-row', role: 'row', style: { gridTemplateColumns: cols } },
-      h('span', { role: 'rowheader', class: 'circ-rn' }, String(r + 1)),
-      ...(perMove ? items.map((_, i) => cell(r, i)) : [totalInput(r)]),
-      h('span', { role: 'cell', class: 'circ-tot' }, perMove ? tc : null, dc)));
-  }
-  if (perMove) {
-    items.forEach((_, i) => { moveCells[i] = h('span', { role: 'cell', class: 'c' }); });
-    grandCell = h('span', { role: 'cell', class: 'r circ-grand' });
-    body.push(h('div', { class: 'circ-row sum', role: 'row', style: { gridTemplateColumns: cols } }, h('span', { role: 'rowheader' }, 'All'), ...moveCells, grandCell));
-  } else {
-    grandCell = h('span', { class: 'circ-grand' });
-    body.push(h('div', { class: 'circ-row sum', role: 'row', style: { gridTemplateColumns: cols } }, h('span', { role: 'rowheader' }, 'All'), h('span'), grandCell));
-  }
-  banner = h('div', { class: 'circ-banner', hidden: true });
-  paintTotals();
-  const card = h('section', { class: 'card circ-card', 'aria-label': `Circuit ${label}: ${b.name || 'circuit'}` },
-    h('div', { class: 'card-head', style: { alignItems: 'flex-start' } },
+
+  const addRound = () => { if (perMove) b.grid.push(items.map(() => '')); else { b.totals.length = Math.max(b.totals.length, rows); b.totals.push(''); } if (b.format === 'fortime') b.rounds = Math.max(b.rounds || 1, rowsFor(b)); openRound.set(b, rows); save(); redraw(); };
+  const go = (r) => { cur = r; openRound.set(b, r); draw(); };
+  const draw = () => {
+    doneEls = [];
+    tabEls = [...Array(rows).keys()].map((r) => h('button', { type: 'button', class: 'circ-tab', 'aria-pressed': String(r === cur), onclick: () => { go(r); tabEls[r].focus({ preventScroll: true }); } },
+      h('span', null, `${b.format === 'emom' ? 'Min' : 'Round'} ${r + 1}`), h('b')));
+    tabs.replaceChildren(...tabEls, ...(canAdd ? [h('button', { type: 'button', class: 'circ-tab add', 'aria-label': 'Add a round', onclick: addRound }, icon('plus', 20))] : []));
+    panel.setAttribute('aria-label', `${word} ${cur + 1}`);
+    panel.replaceChildren(...items.map((it, i) => {
+      if (perMove) doneEls[i] = h('span', { class: 'small muted' });
+      return h('div', { class: 'circ-mv' },
+        h('div', { class: 'circ-mv-name' }, h('span', { class: 'title' }, it.name), doneEls[i] || null),
+        hasLoad || perMove ? h('div', { class: 'circ-mv-in' }, hasLoad ? weight(it) : null, perMove ? counter(it, i) : null) : null);
+    }), ...(perMove ? [] : [h('div', { class: 'circ-mv' }, h('div', { class: 'circ-mv-name' }, h('span', { class: 'title' }, `${word} ${cur + 1} total`)),
+      h('div', { class: 'circ-mv-in' }, counter({ name: 'All moves', unit: 'reps' }, 0)))]));
+    fillBtn = h('button', { type: 'button', class: 'btn sm', onclick: () => { blanks().forEach((i) => put(i, String(hint(i)))); draw(); } }, 'Use the grey numbers');
+    const next = cur < rows - 1 ? h('button', { type: 'button', class: 'btn sm', onclick: () => { go(cur + 1); tabs.scrollIntoView({ block: 'nearest' }); } }, `Go to ${word.toLowerCase()} ${cur + 2}`)
+      : canAdd ? h('button', { type: 'button', class: 'btn sm dashed', onclick: addRound }, 'Add a round') : null;
+    actions.replaceChildren(fillBtn, ...(next ? [next] : []));
+    paintTotals();
+    // Keep the open round's tab in view when there are more than fit.
+    requestAnimationFrame(() => { const el = tabEls[cur]; if (el) tabs.scrollLeft = el.offsetLeft - (tabs.clientWidth - el.offsetWidth) / 2; });
+  };
+  const actions = h('div', { class: 'circ-acts' });
+  paintGear();
+  draw();
+  return h('section', { class: 'card circ-card', 'aria-label': `Circuit ${label}: ${b.name || 'circuit'}` },
+    h('div', { class: 'card-head', style: { alignItems: 'flex-start', flexWrap: 'nowrap' } },
       h('div', { style: { display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 } },
         h('span', { class: 'block-title' }, `${label} · Circuit, ${timingText(b)}`),
         h('h2', { style: { font: '600 18px var(--body)' } }, b.name || items.map((i) => i.name).join(' + '))),
       h('button', { class: 'icon-btn', 'aria-label': `Options for circuit ${label}`, onclick: onMenu }, icon('more'))),
-    h('button', { class: 'circ-gear', 'aria-label': `Equipment and weight: ${gearText(b.equipment, b.load_kg)}${b.same_load === false ? ', some moves differ' : ''}. Change`, onclick: () => gearSheet(b, () => { save(); redraw(); }) },
-      h('span', null, `${gearText(b.equipment, b.load_kg)}${b.same_load === false ? ', some moves differ' : b.equipment === 'Bodyweight' ? '' : ', every move'}`),
-      h('span', { class: 'small', style: { color: 'var(--primary)', fontWeight: 600 } }, 'Change')),
-    h('div', { class: 'circ-grid', role: 'table', 'aria-label': perMove ? `${UNIT_WORD[items[0]?.unit] === 'reps' ? 'Reps' : 'Results'} per move in each round` : 'Total reps in each round' }, head, ...body),
-    ['amrap', 'fortime'].includes(b.format) ? h('button', { class: 'btn sm dashed', onclick: () => { if (perMove) b.grid.push(items.map(() => '')); else b.totals.push(''); if (b.format === 'fortime') b.rounds = Math.max(b.rounds || 1, rowsFor(b)); save(); redraw(); } }, 'Add a round') : null,
-    last ? h('span', { class: 'tiny muted' }, `Grey numbers are from ${relDayLc((lastSame || last).date)}${lastSame && lastSame !== last ? ', the last time at this weight' : ''}${!lastSame ? `, at ${gearWords(last.equipment, last.load_kg)}` : ''}.`) : null,
+    gearBtn, tabs, panel, actions,
+    last ? h('span', { class: 'tiny muted' }, `Grey numbers are from ${relDayLc(ref.date)}${lastSame && lastSame !== last ? ', the last time at this weight' : ''}${!lastSame ? `, at ${gearWords(last.equipment, last.load_kg)}` : ''}.`) : null,
+    h('div', { class: 'circ-sum' },
+      h('div', null, roundLabel, h('span', null, roundNum, ' ', roundDiff)),
+      h('div', null, h('span', { class: 'small muted' }, `All ${word.toLowerCase()}s`), allNum)),
     banner,
     h('div', { class: 'grid-2' },
       h('button', { class: 'btn kcal', onclick: startTimer }, icon('timer', 18), timerLabel),
       b.cid ? h('a', { class: 'btn', href: `#/train/circuit/${b.cid}` }, 'Circuit history') : h('span')));
-  return card;
 }
 
 /* ---------- the between-rounds panel in the round timer ---------- */

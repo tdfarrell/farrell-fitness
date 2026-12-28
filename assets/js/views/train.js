@@ -1095,7 +1095,12 @@ function renderActive(root) {
     const phases = () => b.format === 'emom' ? emomPhases({ minutes: b.minutes, every: b.every_s || 60 })
       : b.format === 'amrap' ? amrapPhases({ cap: b.cap_s }) : b.format === 'fortime' ? forTimePhases({ cap: b.cap_s || null })
       : roundPhases({ rounds: b.rounds, work: b.work_s, rest: b.rest_s || 0 });
-    const startTimer = () => openRoundTimer({ title: b.track ? (b.name || 'Circuit') : items.map(i => i.name).join(' + ') || fmtName,
+    // What the timer names in a round: every move of a circuit, or the one whose turn it is in a plain EMOM or intervals.
+    const moves = (round) => {
+      const turn = !b.track && ['emom', 'intervals'].includes(b.format) && items.length ? [items[(round - 1) % items.length]] : items;
+      return turn.map(it => { const kg = b.track ? loadFor(b, it) : null; return { name: it.name, detail: kg ? `${liftDisplay(kg)} ${wUnit()}` : it.target ? `${it.target} ${it.unit || 'reps'}` : '' }; });
+    };
+    const startTimer = () => openRoundTimer({ moves, title: b.track ? (b.name || 'Circuit') : items.map(i => i.name).join(' + ') || fmtName,
       subtitle: b.track ? `${gearText(b.equipment, b.load_kg)} · ${timingText(b)}` : title.split(', ').slice(1).join(', '), kind: timerKind === 'intervals' ? 'rounds' : timerKind,
       phases: phases(), saved: b.timer || null, onChange: (t) => { b.timer = t; save(); },
       entry: b.track ? (round, close) => entryPanel({ b, round, save, workoutId: w.id || null, onClose: close }) : null,

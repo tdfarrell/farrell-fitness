@@ -15,8 +15,10 @@ let open = null;
  * Result: {rounds, work_s, total_s, count} (count is AMRAP rounds tapped).
  * `entry(round, close)`, for circuits, returns a panel for entering the round just finished; it shows during
  * the rest after each round, in place of the ring, until it's closed or the next round starts.
+ * `moves(round)` lists what to do in a round as [{name, detail}]; it stays on screen while the timer runs, and
+ * shows the coming round's during the count-in and rests.
  */
-export function openRoundTimer({ title, subtitle = '', kind = 'rounds', phases, saved = null, onChange, onFinish, entry = null }) {
+export function openRoundTimer({ title, subtitle = '', kind = 'rounds', phases, saved = null, onChange, onFinish, entry = null, moves = null }) {
   open?.close(false);
   unlockAudio();
   const t = saved || newTimer({ now: Date.now(), phases });
@@ -33,13 +35,15 @@ export function openRoundTimer({ title, subtitle = '', kind = 'rounds', phases, 
   const midB = h('button', { class: 'btn light' });
   const leftB = h('button', { class: 'btn outline-light' }, '+30 s');
   const entryBox = h('div', { class: 'run-entry', hidden: true });
+  const movesBox = h('div', { class: 'run-moves', role: 'group', 'aria-label': 'Exercises', hidden: true });
+  let movesKey = null;
   const miniNum = h('b', { class: 'run-mini', 'aria-hidden': 'true' });
   let entryRound = null, entryClosed = null;
   const root = h('div', { class: 'stretch-run round-run', role: 'dialog', 'aria-label': `${title} timer` },
     h('div', { class: 'run-top' }, muteB, h('span', { class: 'run-title' }, h('span', { style: { fontWeight: 600 } }, title), subtitle ? h('span', { class: 'tiny' }, subtitle) : null),
       h('button', { class: 'btn sm outline-light', onclick: () => finish(true) }, 'End')),
     h('div', { class: 'run-name' }, label, pill, miniNum),
-    entryBox,
+    entryBox, movesBox,
     h('div', { class: 'run-ring', role: 'timer', 'aria-live': 'off' }, svg, h('span', { class: 'run-num' }, num, sub)),
     dots,
     h('div', { class: 'run-next' }, h('span', { class: 'tiny' }, 'Next'), nextB),
@@ -82,6 +86,15 @@ export function openRoundTimer({ title, subtitle = '', kind = 'rounds', phases, 
     nextB.textContent = !nx ? (open ? 'Tap Done when you finish' : 'Last one, then done')
       : nx.kind === 'rest' ? `Rest ${fmtHold(nx.secs)}${t.phases[st.idx + 2] ? `, then ${kind === 'emom' ? 'minute' : 'round'} ${t.phases[st.idx + 2].round}` : ''}`
       : `${kind === 'emom' ? 'Minute' : 'Round'} ${nx.round}`;
+    const mvs = moves?.(p.kind === 'work' ? p.round || 1 : nx?.round || 1) || [];
+    const key = JSON.stringify(mvs);
+    if (key !== movesKey) {
+      movesKey = key;
+      movesBox.hidden = !mvs.length; root.classList.toggle('has-list', mvs.length > 1);
+      movesBox.replaceChildren(...mvs.map((m) => h('div', { class: 'run-mv' }, h('b', null, m.name), m.detail ? h('span', null, m.detail) : null)));
+    }
+    // When rounds alternate exercises, say which one is coming.
+    if (nx?.kind === 'work' && p.kind === 'work') { const up = moves?.(nx.round) || []; if (up.length === 1 && up[0].name !== mvs[0]?.name) nextB.textContent += `, ${up[0].name}`; }
     pauseB.textContent = t.pauseAt ? 'Resume' : 'Pause';
     midB.textContent = kind === 'amrap' && p.kind === 'work' ? '+1 round' : kind === 'fortime' && p.kind === 'work' ? 'Done' : p.kind === 'rest' ? 'Skip rest' : p.kind === 'lead' ? 'Start now' : 'Next';
     // Circuits: the round's numbers during the rest after it.
