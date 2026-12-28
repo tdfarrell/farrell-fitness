@@ -6,18 +6,26 @@
 // Load for a workout = heart load + muscle load.
 //   Heart: Banister TRIMP on heart rate reserve, minute by minute from Apple Health:
 //          minutes × HRr × 0.64 e^(1.92 HRr)  (0.86 and 1.67 for women).
-//   Muscle: each working set adds 4 × intensity × closeness to failure × muscle-mass factor;
+//   Muscle: each working set adds 2.2 × intensity × closeness to failure × muscle-mass factor;
 //          plyometrics add foot contacts.
 //          With WHOOP instead of Apple Health there are no minute readings: the WHOOP workout at the same
 //          time gives minutes in each heart rate zone, and each zone counts at its middle.
 //          WHOOP workouts not logged in the app count on their own.
+//   Heart rate runs high for the work done when lifting, and the sets are counted too, so with sets logged
+//          60% of the heart load counts, trimmed further for a session effort under 8 (effort 5: 80% of that).
 //   Without heart rate (or when a medication blunts it): session effort × minutes × 0.15.
 // Day load = the day's workouts + everyday movement (active energy outside workouts × 0.035).
 // Output = 21 × (1 − e^(−load / K)), with K set so your own hard days (the 90th percentile of the
-// last 90 days) land near 17. Bands: Light 0–9, Moderate 10–13, Hard 14–17, All out 18–21.
+// last 90 days) land near 17. K never drops below its starting value: a run of light weeks doesn't turn
+// an easy session into a hard one. Bands: Light 0–9, Moderate 10–13, Hard 14–17, All out 18–21.
 
 const OUTPUT_MAX = 21;
 const OUTPUT_K_DEFAULT = 60;
+const OUTPUT_K_MAX = 200;
+// Lifting: heart load and muscle load describe the same work, so each counts in part. Together they put a normal
+// session (effort 6 to 7) between Moderate and Hard, a hard one (9) at the top of Hard, and only a maximal one in All out.
+const LIFT_HEART_SHARE = 0.6;
+const MUSCLE_PER_SET = 2.2;
 
 function output_band(float $o): string { return $o < 10 ? 'Light' : ($o < 14 ? 'Moderate' : ($o < 18 ? 'Hard' : 'All out')); }
 function output_of(float $load, float $k): float { return round(OUTPUT_MAX * (1 - exp(-max(0, $load) / max(1, $k))), 1); }
@@ -49,10 +57,10 @@ function heart_load(array $mins, array $p): array {
 
 /**
  * Minute readings standing in for a WHOOP workout's zone times [zone 0..5 seconds]: each zone at the
- * middle of its band of heart rate reserve (zone 0 is under 50%).
+ * middle of its band of heart rate reserve (zone 0 is under 50%, mostly standing around between sets).
  */
 function zone_minutes(array $zonesSec, array $p): array {
-    $mid = [0.35, 0.55, 0.65, 0.75, 0.85, 0.95];
+    $mid = [0.25, 0.55, 0.65, 0.75, 0.85, 0.95];
     $out = [];
     foreach ($zonesSec as $i => $sec) {
         $n = (int) round(((float) $sec) / 60);
@@ -117,6 +125,14 @@ function workouts_with_sets(int $uid, string $from, string $to): array {
     return array_values($out);
 }
 
+/** How much of the heart load counts for a session with sets: your own effort rating can trim it, never raise it. */
+function effort_trim(?int $effort): float { return $effort === null ? 1.0 : max(0.5, min(1, 0.4 + 0.08 * $effort)); }
+
+/** The scale: your hard days land near 17, but it never gets more sensitive than the starting value. */
+function output_k(array $loads): float {
+    return count($loads) >= 14 ? max(OUTPUT_K_DEFAULT, min(OUTPUT_K_MAX, percentile($loads, 90) / 1.66)) : OUTPUT_K_DEFAULT;
+}
+
 /** Load and Output parts for one workout. */
 function workout_load(int $uid, array $w, array $p, array $bestE1, array $bands, ?array $whoop = null): array {
     $muscle = 0; $contacts = 0; $working = 0;
@@ -133,8 +149,8 @@ function workout_load(int $uid, array $w, array $p, array $bestE1, array $bands,
         }
         $rpe = $s['rpe'] !== null ? (int) $s['rpe'] : $sessionEffort;
         $prox = max(0.2, min(1, ($rpe - 3) / 7));
-        $muscle += 4 * $int * $prox * mass_factor($s['muscle']);
-        if (($s['category'] ?? '') === 'Plyometric' && $s['reps']) { $contacts += (int) $s['reps']; $muscle += 0.25 * (int) $s['reps']; }
+        $muscle += MUSCLE_PER_SET * $int * $prox * mass_factor($s['muscle']);
+        if (($s['category'] ?? '') === 'Plyometric' && $s['reps']) { $contacts += (int) $s['reps']; $muscle += 0.14 * (int) $s['reps']; }
     }
     $mins = $p['hr_meds'] ? [] : hr_series($uid, $w['start'], $w['end']);
     $hasHr = count($mins) >= max(5, $w['duration_min'] * 0.5);
@@ -146,7 +162,9 @@ function workout_load(int $uid, array $w, array $p, array $bestE1, array $bands,
     $heart = $hasHr ? heart_load($mins, $p) : null;
     if ($fromWhoop && $whoop['avg_hr']) $heart['avg'] = $whoop['avg_hr'];
     $srpe = $sessionEffort * $w['duration_min'];
-    $heartLoad = $hasHr ? $heart['load'] : $srpe * 0.15 * ($working ? 0.5 : 1);
+    // Without heart rate, time stands in, but no more than the sets could fill: a workout left open doesn't score.
+    $activeMin = $working ? min($w['duration_min'], 10 + 4 * $working) : $w['duration_min'];
+    $heartLoad = $hasHr ? $heart['load'] * ($working ? LIFT_HEART_SHARE * effort_trim($w['effort']) : 1) : $sessionEffort * $activeMin * 0.15 * ($working ? 0.5 : 1);
     $src = $hasHr ? ($fromWhoop ? 'whoop' : 'hr') . ($working ? '_sets' : '') : ($working ? 'sets' : 'effort');
     return ['load' => $heartLoad + $muscle, 'heart' => $heartLoad, 'muscle' => $muscle, 'contacts' => $contacts, 'srpe' => round($srpe),
         'source' => $src, 'hr' => $heart, 'effort' => round($sessionEffort, 1)];
@@ -255,7 +273,7 @@ function output_days(int $uid, string $from, string $to): array {
     unset($x);
     // K: your own hard days land near 17.
     $hist = array_values(array_filter(array_map(fn($d, $x) => $d >= $start && $d < $from || $d >= $from ? $x['load'] : null, array_keys($days), $days), fn($v) => $v > 0));
-    $k = count($hist) >= 14 ? max(30, min(200, percentile($hist, 90) / 1.66)) : OUTPUT_K_DEFAULT;
+    $k = output_k($hist);
     $out = [];
     for ($d = $from; $d <= $to; $d = date('Y-m-d', strtotime("$d 12:00 +1 day"))) {
         $x = $days[$d] ?? ['load' => 0, 'heart' => 0, 'muscle' => 0, 'everyday' => 0, 'activities' => []];

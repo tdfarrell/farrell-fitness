@@ -84,10 +84,10 @@ async function renderOutput(root) {
         h('div', { class: 'stack', style: { gap: '10px', marginTop: '10px' } },
           h('div', { class: 'chips' }, chip(`Max HR ${p.max_hr} (${p.max_hr_source === 'yours' ? 'yours' : 'from age'})`), chip(`Resting HR ${fmt0(p.rest_hr)}${p.rest_hr_source === '30-day' ? ', 30-day' : ''}`),
             chip(`Personal scale K ${fmt0(o7.k)}${o7.k_days < 14 ? ', starting value' : ''}`), p.hr_meds ? chip('Leaning on effort (medication)') : null),
-          h('p', { class: 'small' }, h('b', null, 'Heart: '), 'every minute of watch heart rate adds load by how far into your range it is (Banister TRIMP), so hard minutes count a lot more than easy ones.'),
+          h('p', { class: 'small' }, h('b', null, 'Heart: '), 'every minute of watch heart rate adds load by how far into your range it is (Banister TRIMP), so hard minutes count a lot more than easy ones. For a workout with sets, 60% of it counts, and less if you rate the session under 8, because lifting raises heart rate more than the work it does and the sets are counted too.'),
           h('p', { class: 'small' }, h('b', null, 'Muscle: '), 'every working set adds load by how heavy it was for you, how close to failure (set effort) and how big the muscle is. Jumps add foot contacts.'),
           h('p', { class: 'small' }, h('b', null, 'No heart rate? '), 'Session effort × minutes stands in. A medication that slows your heart rate switches heart rate off for Output in Settings.'),
-          h('p', { class: 'small muted' }, 'Output = 21 × (1 − e^(−load ÷ K)). K comes from your own last 90 days, so your hard days land around 17 and the scale fits you.'),
+          h('p', { class: 'small muted' }, 'Output = 21 × (1 − e^(−load ÷ K)). K comes from your own last 90 days, so your hard days land around 17 and the scale fits you. It never drops below 60, so a few light weeks don\'t make an easy session look hard.'),
           h('a', { class: 'small', href: '#/settings', style: { fontWeight: 600 } }, 'Heart rate settings')))));
 }
 

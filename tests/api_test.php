@@ -680,6 +680,30 @@ $od = $r['days'][1] ?? [];
 $act = array_values(array_filter($od['activities'] ?? [], fn($a) => $a['type'] === 'workout' && $a['id'] === $ow))[0] ?? null;
 check($st === 200 && count($r['days']) === 2 && $act && $act['output'] > 0 && $act['output'] <= 21 && $act['muscle'] > 0 && $act['source'] === 'sets' && $od['output'] >= $act['output'] && $r['k'] > 0,
     'Output: a workout without heart rate scores from its sets and effort; the day is at least the workout');
+// Calibration: an easy session stays Light even after light weeks; a hard one still scores Hard or more.
+require_once __DIR__ . '/../api/lib/daytime.php';
+require_once __DIR__ . '/../api/lib/applehealth.php';
+require_once __DIR__ . '/../api/lib/output.php';
+$pf = ['age' => 40, 'sex' => 'male', 'max_hr' => 180, 'rest_hr' => 58.0, 'hr_meds' => false];
+$mk = fn(int $n, int $eff, int $min) => ['id' => 0, 'effort' => $eff, 'duration_min' => $min, 'start' => 9000000, 'end' => 9000000 + $min * 60,
+    'sets' => array_fill(0, $n, ['warmup' => 0, 'rpe' => null, 'load_type' => 'external', 'weight_kg' => 13.6, 'reps' => 12, 'exercise_id' => 5, 'muscle' => 'Chest', 'category' => 'Strength'])];
+$score = fn(array $w, float $k, ?array $z = null) => output_of(workout_load(1, $w, $pf, [], [], $z ? ['zones' => $z, 'avg_hr' => 100] : null)['load'], $k);
+$kLight = output_k(array_fill(0, 30, 25.0)); $kHard = output_k(array_fill(0, 30, 200.0));
+check($kLight == 60 && $kHard > 100 && output_k([5.0]) == 60, 'the Output scale widens for hard training but never gets more sensitive after light weeks');
+check($score($mk(15, 5, 35), $kLight, [900, 780, 360, 60, 0, 0]) < 10 && $score($mk(10, 5, 20), $kLight) < 7, 'an easy session rated 5 is Light, with or without heart rate');
+check($score($mk(24, 9, 70), $kLight, [300, 1200, 1500, 900, 300, 0]) >= 14, 'a long hard session is still Hard or All out');
+// A ladder of lifting sessions climbs through every band without skipping one: [effort, minutes, sets, share of best, zone seconds].
+$ladder = [[4, 20, 10, .7, [700, 400, 100, 0, 0, 0]], [5, 35, 15, .7, [900, 780, 360, 60, 0, 0]], [6, 50, 15, .8, [700, 1100, 900, 300, 0, 0]], [7, 55, 18, .85, [600, 1200, 1100, 400, 0, 0]],
+    [8, 60, 20, .9, [400, 1200, 1300, 600, 100, 0]], [9, 70, 24, .95, [300, 1200, 1500, 900, 300, 0]], [10, 90, 30, 1, [300, 1300, 2000, 1300, 500, 0]]];
+$mus = ['Quads', 'Back', 'Chest', 'Shoulders', 'Triceps'];
+$steps = array_map(function ($x) use ($pf, $mus) {
+    [$eff, $min, $n, $int, $z] = $x;
+    $sets = array_map(fn($i) => ['warmup' => 0, 'rpe' => null, 'load_type' => 'external', 'weight_kg' => 80 * $int, 'reps' => 8, 'exercise_id' => 6, 'muscle' => $mus[$i % 5], 'category' => 'Strength'], range(0, $n - 1));
+    return output_of(workout_load(1, ['id' => 0, 'effort' => $eff, 'duration_min' => $min, 'start' => 9000000, 'end' => 9000000 + $min * 60, 'sets' => $sets], $pf, [6 => e1rm_kg(80, 8)], [], ['zones' => $z, 'avg_hr' => 100])['load'], 60);
+}, $ladder);
+$jumps = array_map(fn($i) => $steps[$i] - $steps[$i - 1], range(1, count($steps) - 1));
+check(array_map('output_band', $steps) === ['Light', 'Light', 'Moderate', 'Moderate', 'Hard', 'Hard', 'All out'] && min($jumps) > 0 && max($jumps) < 5, 'lifting sessions climb Light, Moderate, Hard, All out with no band skipped');
+check($score($mk(10, 5, 120), 60) === $score($mk(10, 5, 60), 60), 'a workout left open without heart rate does not keep scoring');
 [$st, $r] = api('output', null, ['from' => $today, 'to' => $yday]);
 check($st === 400, 'Output needs a sensible range');
 [$st, $r] = api('workouts/summary', null, ['id' => $ow]);
