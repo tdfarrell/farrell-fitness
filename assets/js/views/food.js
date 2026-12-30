@@ -5,6 +5,7 @@ import { addDays } from '../tdee.js';
 import { dayAdjusted } from '../stats.js';
 import { dateHead, dayLabel } from '../components.js';
 import { drinksCard } from './drinks.js';
+import { deficitCard, checkBeforeLog, noteLogged } from './deficit.js';
 
 const OZ = 28.3495;
 
@@ -15,6 +16,7 @@ export async function render(root, params) {
   if (!params[0]) return (await import('./foodhome.js')).render(root);
   if (params[0] === 'nutrients') return (await import('./micros.js')).render(root, params.slice(1));
   if (params[0] === 'processing') return (await import('./processing.js')).render(root);
+  if (params[0] === 'deficit') return (await import('./deficit.js')).render(root, params.slice(1));
   if (params[0] === 'fasting') return (await import('./fasting.js')).render(root, params.slice(1));
   const date = /^\d{4}-\d{2}-\d{2}$/.test(params[0] || '') ? params[0] : todayISO();
   await loadSummary();
@@ -80,6 +82,7 @@ export async function render(root, params) {
     dateHead({ eyebrow: dayLabel(date), title: 'Food log', prev: `#/food/${addDays(date, -1)}`, next: date < todayISO() ? `#/food/${addDays(date, 1)}` : null }),
     h('div', { class: 'stack' },
       foodSwitch('diary'),
+      date === todayISO() ? deficitCard({ compact: true, where: 'food' }) : null,
       totalsCard,
       targets.dayType ? h('p', { class: 'small muted', style: { margin: '-4px 4px 0' } }, targets.dayType === 'lift'
         ? `Lifting day: +${fmt0(targets.dayDelta)} kcal as carbs.` : `Rest day: ${fmt0(targets.dayDelta)} kcal, so the week totals the same.`) : null,
@@ -241,7 +244,10 @@ export function openAddFood({ date, meal, onDone, target = null, scan = false })
 
       const addFood = async (food, amt) => {
         try {
+          const kcal = (food.kcal || 0) * (amt.grams ?? 100) / 100;
+          if (!target && !(await checkBeforeLog(kcal, food.name, date))) return;
           const r = target ? await target.add(food, amt, meal) : await post('diary/add', { date, meal, food: food.id ? food.id : food, ...amt });
+          if (!target && date === todayISO()) noteLogged(kcal);
           added++; if (!target) markStale();
           toast(r?.queued ? `Saved offline: ${food.name}` : `Added ${food.name}`);
           expanded = null; draw(lastItems);
@@ -344,7 +350,9 @@ export function openQuickAdd({ date, meal, onDone, target = null }) {
       const quick = { name: f.querySelector('#qa-name').value.trim() || 'Quick add', kcal: val(f, 'qa-kcal') || 0, protein: val(f, 'qa-p') || 0, carbs: val(f, 'qa-c') || 0, fat: val(f, 'qa-f') || 0 };
       if (!quick.kcal && !quick.protein && !quick.carbs && !quick.fat) { toast('Enter calories or macros', 'error'); return; }
       try {
+        if (!target && !(await checkBeforeLog(quick.kcal, quick.name, date))) return;
         const r = target ? await target.addQuick(quick, meal) : await post('diary/add', { date, meal, quick });
+        if (!target && date === todayISO()) noteLogged(quick.kcal);
         if (!target) markStale();
         toast(r?.queued ? 'Saved offline' : 'Added'); s.close(); onDone?.();
       } catch (err) { toast(err.message, 'error'); }

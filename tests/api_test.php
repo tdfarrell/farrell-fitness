@@ -1087,6 +1087,13 @@ check($st === 200 && $ch && $wk && $wk['unit'] === 'days' && $wk['value'] >= 1, 
 q('DELETE FROM goals WHERE id IN (?, ?)', [$g['id'], $c['id']]);
 q('DELETE FROM fasts WHERE user_id = 1');
 
+/* Deficit warning settings */
+[, $sx] = api('settings');
+check(($sx['settings']['deficit']['warn_kcal'] ?? null) === 500 && $sx['settings']['deficit']['before_log'] === true, 'the deficit warning starts at 500 kcal');
+[$st, $sx] = api('settings', ['deficit' => ['warn_mode' => 'nope', 'warn_kcal' => 99999, 'warn_pct' => 0, 'show_today' => false]]);
+check($st === 200 && $sx['settings']['deficit']['warn_mode'] === 'kcal' && $sx['settings']['deficit']['warn_kcal'] === 2000 && $sx['settings']['deficit']['warn_pct'] === 1 && $sx['settings']['deficit']['show_today'] === false, 'deficit settings are kept in range');
+api('settings', ['deficit' => ['warn_mode' => 'kcal', 'warn_kcal' => 500, 'warn_pct' => 10, 'show_today' => true]]);
+
 /* Fixing or deleting a body measurement entry */
 api('measurements/save_many', ['date' => $yday, 'values' => ['waist' => 90.5, 'neck' => 40]]);
 $wid = (int) q_val("SELECT id FROM measurements WHERE user_id = 1 AND kind = 'waist' AND date = ?", [$yday]);

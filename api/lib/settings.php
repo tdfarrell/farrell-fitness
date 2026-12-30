@@ -37,6 +37,8 @@ function default_settings(): array {
                    'follow_schedule' => true, 'deload_light' => true, 'pause_until' => null],
         'desktop' => ['shortcuts' => true, 'side_panels' => true, 'compact' => false],
         'fasting' => function_exists('fasting_defaults') ? fasting_defaults() : [],
+        // The deficit card and warnings: warn within warn_kcal (or warn_pct of target), check before logging, and burn adjusted for the week's activity.
+        'deficit' => ['warn_mode' => 'kcal', 'warn_kcal' => 500, 'warn_pct' => 10, 'before_log' => true, 'over_burn' => true, 'show_today' => true, 'show_food' => true, 'adjust' => true],
         'schedule' => [
             'show_today' => true,        // the day's scheduled sessions on Today
             'remind_min' => 30,          // default reminder for new scheduled sessions (null: none)
@@ -150,6 +152,12 @@ function save_settings(int $uid, array $patch): array {
     $s['game']['pause_until'] = is_string($pu) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $pu) ? $pu : null;
     foreach (['shortcuts', 'side_panels', 'compact'] as $k) $s['desktop'][$k] = (bool) $s['desktop'][$k];
     if (function_exists('clean_fasting')) $s['fasting'] = clean_fasting($s['fasting'] ?? []);
+    $df = &$s['deficit'];
+    $df['warn_mode'] = in_array($df['warn_mode'] ?? 'kcal', ['kcal', 'pct'], true) ? $df['warn_mode'] : 'kcal';
+    $df['warn_kcal'] = (int) max(0, min(2000, (float) ($df['warn_kcal'] ?? 500)));
+    $df['warn_pct'] = (int) max(1, min(50, (float) ($df['warn_pct'] ?? 10)));
+    foreach (['before_log', 'over_burn', 'show_today', 'show_food', 'adjust'] as $k) $df[$k] = (bool) ($df[$k] ?? true);
+    unset($df);
     $s['schedule']['show_today'] = (bool) $s['schedule']['show_today'];
     $rm = $s['schedule']['remind_min'];
     $s['schedule']['remind_min'] = $rm === null || $rm === '' ? null : (int) max(0, min(1440, (int) $rm));

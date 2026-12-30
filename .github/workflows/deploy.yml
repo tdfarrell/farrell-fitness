@@ -47,6 +47,8 @@ jobs:
         run: node tests/hold.test.mjs
       - name: Round and interval timers
         run: node tests/rounds.test.mjs
+      - name: Daily deficit and projection
+        run: node tests/deficit.test.mjs
 
   deploy:
     needs: test

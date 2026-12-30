@@ -9,6 +9,7 @@ import { mean, monthCells, monthName, addMonths, monthStart, targetsOn, dayVerdi
 import { openAddFood, foodSwitch } from './food.js';
 import { guessMeal } from './today.js';
 import { drinksCard } from './drinks.js';
+import { deficitCard } from './deficit.js';
 
 let span = 30;
 let metric = 'kcal';
@@ -172,6 +173,7 @@ export async function render(root) {
     pageHead(`Last ${span} days`, 'Food', [h('button', { class: 'btn sm primary', onclick: logFood }, icon('plus', 18), 'Log food')]),
     h('div', { class: 'stack' },
       foodSwitch('overview'),
+      deficitCard({ compact: true, where: 'food' }),
       h('div', { class: 'row' },
         h('div', { class: 'grow-3 stack' }, todayCard,
           drinks ? drinksCard(today, drinks, { onRefresh: () => { state.stale = true; refresh(); } }) : null,

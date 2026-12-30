@@ -1,0 +1,87 @@
+// Daily deficit: burn = the weight-based expenditure estimate (tdee.js) plus how much more or less active the last
+// 7 days were than your usual (WHOOP active calories, 7-day average against 28 days), so one hard day moves it
+// about a seventh as much. Targets never change with it; only the deficit you see does.
+// Pure functions; the screens are in views/deficit.js.
+import { addDays, intakeFor } from './tdee.js';
+
+export const KCAL_PER_KG = 7700;          // ≈ 3,500 kcal per lb
+export const KCAL_PER_KG_LOST = 20;       // a lighter body burns about this much less a day per kg
+const ADJ_CAP = 600;
+
+export const DEFICIT_DEFAULTS = { warn_mode: 'kcal', warn_kcal: 500, warn_pct: 10, before_log: true, over_burn: true, show_today: true, show_food: true, adjust: true };
+export const deficitSettings = (s) => ({ ...DEFICIT_DEFAULTS, ...(s?.deficit || {}) });
+
+const mean = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
+
+/**
+ * How much the 7 days before `date` differ in activity from the 28 days before it, in kcal a day.
+ * days: summary days with `ah.active_kcal`. Needs 4 of 7 and 10 of 28 days with data; otherwise 0.
+ */
+export function activityAdjust(days, date) {
+  const by = new Map(days.map(d => [d.date, d.ah?.active_kcal]));
+  const pick = (n) => { const out = []; for (let i = 1; i <= n; i++) { const v = by.get(addDays(date, -i)); if (v != null && v >= 0) out.push(v); } return out; };
+  const w = pick(7), m = pick(28);
+  if (w.length < 4 || m.length < 10) return { adj: 0, week: mean(w), usual: mean(m), enough: false };
+  const adj = Math.max(-ADJ_CAP, Math.min(ADJ_CAP, mean(w) - mean(m)));
+  return { adj: Math.round(adj / 10) * 10, week: Math.round(mean(w)), usual: Math.round(mean(m)), enough: true };
+}
+
+/** Burn for a day: the estimate as of the day before, plus the activity adjustment (when on). */
+export function burnOn(model, days, date, adjust = true) {
+  const s = model.series;
+  let base = null;
+  for (let i = s.length - 1; i >= 0; i--) if (s[i].date < date && s[i].expenditure != null) { base = s[i].expenditure; break; }
+  base = Math.round(base ?? model.expenditure);
+  const a = adjust ? activityAdjust(days, date) : { adj: 0, enough: false };
+  return { base, adj: a.adj, burn: base + a.adj, act: a };
+}
+
+/** Warning level for eaten against target and burn: ok, near, over (target) or overburn. */
+export function levelOf(eaten, target, burn, set) {
+  const within = set.warn_mode === 'pct' ? target * (set.warn_pct / 100) : set.warn_kcal;
+  if (set.over_burn && eaten > burn) return 'overburn';
+  if (eaten > target) return 'over';
+  if (eaten >= target - within) return 'near';
+  return 'ok';
+}
+
+/**
+ * Daily deficits for logged days (today included as "so far"): [{date, burn, eaten, deficit, today}].
+ * Days that aren't logged (or are left out) are skipped.
+ */
+export function dailyDeficits(model, days, today, from, adjust = true) {
+  const out = [];
+  for (const d of days) {
+    if (d.date < from || d.date > today) continue;
+    const eaten = d.date === today ? (d.status === 'exclude' ? null : d.kcal || 0) : intakeFor(d, today);
+    if (eaten == null) continue;
+    const b = burnOn(model, days, d.date, adjust);
+    out.push({ date: d.date, burn: b.burn, eaten: Math.round(eaten), deficit: Math.round(b.burn - eaten), today: d.date === today });
+  }
+  return out;
+}
+
+/** Totals for a list of daily deficits: total, average a day, surplus days, and fat that much deficit is worth (kg). */
+export function summarize(list) {
+  const total = list.reduce((a, d) => a + d.deficit, 0);
+  return { total, avg: list.length ? Math.round(total / list.length) : null, days: list.length, surplus: list.filter(d => d.deficit < 0).length, kg: total / KCAL_PER_KG };
+}
+
+/**
+ * Where a steady deficit leads. startKg, deficit a day, days; goalKg optional. The deficit shrinks by
+ * KCAL_PER_KG_LOST a day for each kg lost, since a lighter body burns less (eating the same).
+ * Returns { series: [kg each day], endKg, goalDay (days to goal or null within 3 years), weeklyPct (first week, % of body weight) }.
+ */
+export function project({ startKg, deficit, days, goalKg = null }) {
+  const series = [startKg];
+  let kg = startKg, goalDay = null;
+  const lim = Math.max(days, 3 * 365);
+  for (let d = 1; d <= lim; d++) {
+    const eff = Math.max(0, deficit - (startKg - kg) * KCAL_PER_KG_LOST);
+    kg -= eff / KCAL_PER_KG;
+    if (d <= days) series.push(kg);
+    if (goalDay == null && goalKg != null && goalKg < startKg && kg <= goalKg) goalDay = d;
+    if (d >= days && (goalDay != null || goalKg == null || goalKg >= startKg || eff <= 0)) break;
+  }
+  return { series, endKg: series[series.length - 1], goalDay, weeklyPct: (deficit * 7 / KCAL_PER_KG) / startKg * 100 };
+}

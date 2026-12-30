@@ -1581,3 +1581,34 @@ body.logged-out .topbar { display: none !important; }
 .fast-done h3 { margin: 0; font: 700 26px/1.1 var(--display); }
 .fast-medal { width: 84px; height: 84px; border-radius: 42px; background: var(--primary); color: #fff; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 6px var(--kcal); }
 .fast-reward { background: color-mix(in srgb, var(--green) 14%, var(--surface)); padding: 10px 14px; border-radius: 12px; margin: 0; }
+
+/* ---------- Deficit ---------- */
+.df-card { gap: 10px; }
+.df-card.lv-near { background: color-mix(in srgb, var(--kcal) 9%, var(--surface)); }
+.df-card.lv-over, .df-card.lv-overburn { background: color-mix(in srgb, var(--red) 9%, var(--surface)); }
+.df-big { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.df-big .num { font: 700 56px/1 var(--display); }
+.df-card.lv-near .df-big .num { color: var(--kcal-ink, var(--kcal)); }
+.df-card.lv-over .df-big .num, .df-card.lv-overburn .df-big .num { color: var(--red); }
+.df-bar { position: relative; height: 16px; border-radius: 8px; background: var(--field); margin: 4px 0; }
+.df-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 8px; }
+.df-tick { position: absolute; top: -5px; bottom: -5px; width: 3px; margin-left: -1px; background: var(--ink); border-radius: 2px; }
+.df-tick.burn { background: var(--muted); }
+.df-legend { display: flex; justify-content: space-between; }
+.df-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.df-stats > span { display: flex; flex-direction: column; }
+.df-stats b { font-size: 22px; }
+.df-msg { margin: 0; font-size: 14px; padding: 10px 12px; border-radius: 10px; background: var(--ground); border-left: 4px solid var(--primary); }
+.lv-near .df-msg, .df-msg.lv-near { border-left-color: var(--kcal); background: var(--surface); }
+.lv-over .df-msg, .lv-overburn .df-msg { border-left-color: var(--red); background: var(--surface); }
+.df-strip { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-radius: var(--radius-card); background: var(--surface); color: inherit; text-decoration: none; border: 1px solid transparent; }
+.df-strip.lv-near { background: color-mix(in srgb, var(--kcal) 9%, var(--surface)); border-color: color-mix(in srgb, var(--kcal) 35%, transparent); }
+.df-strip.lv-over, .df-strip.lv-overburn { background: color-mix(in srgb, var(--red) 9%, var(--surface)); border-color: color-mix(in srgb, var(--red) 35%, transparent); }
+.df-strip-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.df-strip-head .num { font: 700 30px/1 var(--display); }
+.df-strip-msg { font-size: 13px; font-weight: 600; }
+.df-strip.lv-near .df-strip-msg { color: var(--kcal-ink, #A4460F); }
+.df-strip.lv-over .df-strip-msg, .df-strip.lv-overburn .df-strip-msg { color: var(--red); }
+.df-warn { display: flex; gap: 12px; align-items: flex-start; padding: 12px; border-radius: 12px; background: var(--danger-bg); color: var(--danger-ink); }
+.df-layout { display: grid; gap: 14px; align-items: start; }
+@media (min-width: 1024px) { .df-layout { grid-template-columns: minmax(0, 1fr) 380px; gap: 20px; } }

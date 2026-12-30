@@ -10,6 +10,7 @@ import { openAddFood } from './food.js';
 import { habitRow } from './habits.js';
 import { drinksCard } from './drinks.js';
 import { startHref, occTitle, clock } from './schedule.js';
+import { deficitCard } from './deficit.js';
 
 export async function render(root) {
   await loadSummary();
@@ -266,6 +267,7 @@ export async function render(root) {
     h('div', { class: 'stack' },
       intro,
       checkin.due ? checkinLink : null,
+      deficitCard({ where: 'today' }),
       h('div', { class: 'row' }, kcalCard, whoopOn() ? h('div', { class: 'grow-2', style: { display: 'flex' } }, whoopCard(w, summary.whoop, avgRec)) : h('div', { class: 'grow-2', style: { display: 'flex', flexDirection: 'column' } }, activityCard)),
       // With WHOOP on, recovery and sleep take the slot beside calories and Activity gets its own row.
       whoopOn() && activityCard ? h('div', { class: 'row' }, activityCard) : null,
