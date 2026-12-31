@@ -66,8 +66,11 @@ export function deficitCard({ compact = false, where = 'today' } = {}) {
       bar(n),
       n.level !== 'ok' ? h('span', { class: 'df-strip-msg', role: 'status' }, ...statusText(n)) : null);
   }
-  return h('section', { class: `card df-card lv-${n.level}`, 'aria-label': 'Deficit today' },
-    h('div', { class: 'card-head', style: { alignItems: 'baseline' } }, h('h2', null, 'Deficit'), h('a', { class: 'small muted', href: '#/food/deficit' }, `Planned ${fmtK(n.planned)}`)),
+  // On Today the whole card opens the Deficit page; on that page it's just the card.
+  const linked = where !== 'page';
+  return h(linked ? 'a' : 'section', { class: `card df-card lv-${n.level}${linked ? ' df-link' : ''}`, 'aria-label': linked ? 'Deficit today. Open the Deficit page' : 'Deficit today', href: linked ? '#/food/deficit' : null },
+    h('div', { class: 'card-head', style: { alignItems: 'baseline' } }, h('h2', null, 'Deficit'),
+      h('span', { class: 'small muted df-planned' }, `Planned ${fmtK(n.planned)}`, linked ? icon('right', 16) : null)),
     h('div', { class: 'df-big' }, h('span', { class: 'num' }, big), h('span', { class: 'muted' }, neg ? 'Surplus' : 'Deficit so far')),
     bar(n),
     h('div', { class: 'df-legend small muted' }, h('span', null, `Target ${fmtK(n.target)}`), h('span', null, `Burn ${fmtK(n.burn)}`)),
