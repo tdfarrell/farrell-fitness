@@ -159,7 +159,9 @@ export async function render(root, params = []) {
         h('div', { class: 'list-row' }, h('div', { class: 'main' }, h('span', { class: 'title' }, 'Burn a day')), h('b', null, fmtK(n.burn)))),
       h('p', { class: 'note small', style: { marginTop: '8px' } }, 'Updates every day as your weight trend and the week’s activity change. Your calorie target stays fixed.')) : null;
     root.replaceChildren(pageHead('Food', 'Deficit', [h('a', { class: 'btn sm', href: '#/food/deficit/project' }, icon('target', 18), 'Project'), h('a', { class: 'btn sm', href: '#/food/deficit/settings', 'aria-label': 'Deficit settings' }, icon('settings', 18))]),
-      h('div', { class: 'df-layout' }, h('div', { class: 'stack' }, tabs, tab === 'today' ? deficitCard({ where: 'page' }) : rangeCard), h('div', { class: 'stack' }, how,
+      h('div', { class: 'df-layout' }, h('div', { class: 'stack' }, tabs, tab === 'today'
+        ? (list.some(d => d.today) ? deficitCard({ where: 'page' }) : h('section', { class: 'card' }, h('h2', null, 'Today'), h('p', { class: 'note' }, `Nothing logged yet today. Your burn today is about ${fmtK(n?.burn ?? 0)}; the deficit shows once you log food.`), h('a', { class: 'btn', href: '#/food/diary', style: { alignSelf: 'flex-start' } }, icon('plus', 18), 'Log food')))
+        : rangeCard), h('div', { class: 'stack' }, how,
         h('a', { class: 'card linkish', href: '#/food/deficit/project', style: { textDecoration: 'none', color: 'inherit', gap: '4px' } }, h('h2', null, 'Projection'), h('span', { class: 'small muted' }, 'Where a steady deficit takes you in 90 days, and when you’d reach your goal')))));
   };
   draw();

@@ -47,13 +47,14 @@ export function levelOf(eaten, target, burn, set) {
 
 /**
  * Daily deficits for logged days (today included as "so far"): [{date, burn, eaten, deficit, today}].
- * Days that aren't logged (or are left out) are skipped.
+ * Days that aren't logged (or are left out) are skipped, today included until something is logged.
  */
 export function dailyDeficits(model, days, today, from, adjust = true) {
   const out = [];
   for (const d of days) {
     if (d.date < from || d.date > today) continue;
-    const eaten = d.date === today ? (d.status === 'exclude' ? null : d.kcal || 0) : intakeFor(d, today);
+    // Today counts only once something is logged (or it's marked fasted).
+    const eaten = d.date === today ? (d.status === 'exclude' || (!(d.entries > 0) && d.status !== 'fasted') ? null : d.kcal || 0) : intakeFor(d, today);
     if (eaten == null) continue;
     const b = burnOn(model, days, d.date, adjust);
     out.push({ date: d.date, burn: b.burn, eaten: Math.round(eaten), deficit: Math.round(b.burn - eaten), today: d.date === today });

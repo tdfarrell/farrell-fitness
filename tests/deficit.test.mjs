@@ -39,6 +39,9 @@ const dd = [
 ];
 const list = dailyDeficits({ expenditure: 2500, series: [] }, dd, today, addDays(today, -6), false);
 ok(list.length === 3 && list[0].deficit === 400 && list[1].deficit === 2500 && list[2].today && list[2].deficit === 1600, 'deficits for logged days, fasted as 0, today so far');
+const empty = dailyDeficits({ expenditure: 2500, series: [] }, [...dd.slice(0, 3), { date: today, kcal: 0, entries: 0 }], today, addDays(today, -6), false);
+ok(empty.length === 2 && !empty.some(d => d.today), 'today stays out until something is logged');
+ok(dailyDeficits({ expenditure: 2500, series: [] }, [{ date: today, kcal: 0, entries: 0, status: 'fasted' }], today, today, false)[0]?.deficit === 2500, 'a fasted today counts');
 const sm = summarize(list);
 ok(sm.total === 4500 && sm.avg === 1500 && Math.abs(sm.kg - 4500 / KCAL_PER_KG) < 1e-9, 'totals, average and fat worth');
 
