@@ -1,6 +1,6 @@
 // Daily deficit: activity adjustment, warning levels, daily deficits and the projection calculator.
 import assert from 'node:assert/strict';
-import { activityAdjust, burnOn, levelOf, dailyDeficits, summarize, project, DEFICIT_DEFAULTS, KCAL_PER_KG } from '../assets/js/deficit.js';
+import { activityAdjust, burnOn, levelOf, dailyDeficits, summarize, project, estimateStatus, estimateLabel, DEFICIT_DEFAULTS, KCAL_PER_KG } from '../assets/js/deficit.js';
 import { addDays } from '../assets/js/tdee.js';
 
 let n = 0;
@@ -51,4 +51,14 @@ ok(p.series.length === 91 && p.endKg < 85 - 0.8 * 500 * 90 / KCAL_PER_KG && p.en
 ok(p.goalDay > 90 && p.goalDay < 600, 'finds the day the goal is reached');
 ok(project({ startKg: 85, deficit: 0, days: 90, goalKg: 80 }).goalDay === null, 'no deficit, no goal date');
 ok(project({ startKg: 85, deficit: 1000, days: 30 }).weeklyPct > 1, 'flags losing faster than 1% a week');
+// Still-learning label.
+const ser = (nDays, readings, conf = 1) => Array.from({ length: nDays }, (_, i) => ({ date: addDays(today, i - nDays + 1), weight: 85, intake: 2000, reading: i >= nDays - readings ? 2600 : null, confidence: i >= nDays - readings ? conf : 0 }));
+let st = estimateStatus({ series: ser(5, 0) }, { height_cm: 180 }, today);
+ok(st.phase === 'start' && st.day === 5 && st.source === 'formula' && st.missing.includes('birth year') && !st.missing.includes('height'), 'day 5: still the formula, with the About you gaps');
+ok(estimateLabel(st).tag === 'Estimate · day 5 of 21', 'labelled day 5 of 21');
+ok(estimateStatus({ series: ser(5, 0) }, { height_cm: 180, birth_year: 1985 }, today, ['height_cm']).missing.join() === 'height', 'fields never saved count as guessed, even with defaults filled in');
+ok(estimateStatus({ series: ser(5, 0) }, { initial_expenditure: 2700 }, today).missing.length === 0, 'your own starting number has no gaps');
+st = estimateStatus({ series: ser(30, 10) }, {}, today);
+ok(st.phase === 'learning' && Math.abs(st.share - (1 - 0.85 ** 10)) < 1e-9 && /80% your data/.test(estimateLabel(st).tag), 'after 10 full readings about 80% is yours');
+ok(estimateStatus({ series: ser(60, 20) }, {}, today) === null, 'no label once it is about 90% yours');
 console.log(`All ${n} deficit checks passed`);

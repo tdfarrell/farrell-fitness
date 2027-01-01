@@ -749,6 +749,8 @@ function route_summary(int $uid, string $m) {
         'days' => array_values($days),
         'first_weight_date' => $first,
         'settings' => get_settings($uid),
+        // About you fields never saved (the defaults stand in for them), so the app can say its starting estimate is guessing.
+        'about_missing' => array_values(array_diff(['sex', 'birth_year', 'height_cm', 'activity'], array_keys(json_decode((string) q_val('SELECT settings FROM users WHERE id = ?', [$uid]), true) ?: []))),
         'checkins' => route_checkins($uid, 'GET')['checkins'],
         'whoop' => whoop_status($uid),
         'apple_health' => ['enabled' => apple_health_enabled()],

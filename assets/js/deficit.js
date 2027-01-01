@@ -2,7 +2,7 @@
 // 7 days were than your usual (WHOOP active calories, 7-day average against 28 days), so one hard day moves it
 // about a seventh as much. Targets never change with it; only the deficit you see does.
 // Pure functions; the screens are in views/deficit.js.
-import { addDays, intakeFor } from './tdee.js';
+import { addDays, intakeFor, WINDOW, EXP_SMOOTH } from './tdee.js';
 
 export const KCAL_PER_KG = 7700;          // ≈ 3,500 kcal per lb
 export const KCAL_PER_KG_LOST = 20;       // a lighter body burns about this much less a day per kg
@@ -85,4 +85,39 @@ export function project({ startKg, deficit, days, goalKg = null }) {
     if (d >= days && (goalDay != null || goalKg == null || goalKg >= startKg || eff <= 0)) break;
   }
   return { series, endKg: series[series.length - 1], goalDay, weeklyPct: (deficit * 7 / KCAL_PER_KG) / startKg * 100 };
+}
+
+/**
+ * How much of the expenditure estimate is still the starting guess. Returns null once it's about 90% your own
+ * data; otherwise { phase: 'start' | 'learning', source: 'formula' | 'yours', day, of, share (0–1 your data),
+ * missing: About you fields the formula is filling with defaults }.
+ */
+export function estimateStatus(model, settings, today, aboutMissing = null) {
+  const series = model?.series || [];
+  const first = series.find(s => s.weight != null || s.intake != null);
+  let keep = 1;
+  for (const s of series) if (s.reading != null) keep *= 1 - EXP_SMOOTH * (s.confidence || 0);
+  const share = 1 - keep;
+  if (first && share >= 0.9) return null;
+  const day = first ? Math.max(1, Math.round((Date.parse(today) - Date.parse(first.date)) / 86400000) + 1) : 0;
+  const yours = !!Number(settings?.initial_expenditure);
+  // Fields the server filled with defaults (aboutMissing from the summary), or empty ones when that isn't known.
+  const names = { height_cm: 'height', birth_year: 'birth year', sex: 'sex', activity: 'activity level' };
+  const missing = yours ? [] : Object.keys(names).filter(k => (aboutMissing ? aboutMissing.includes(k) : !settings?.[k])).map(k => names[k]);
+  if (!first || !series.some(s => s.reading != null)) return { phase: 'start', source: yours ? 'yours' : 'formula', day, of: WINDOW, share: 0, missing };
+  return { phase: 'learning', source: yours ? 'yours' : 'formula', day, of: WINDOW, share, missing };
+}
+
+/** The label for estimateStatus: a short tag and a sentence. */
+export function estimateLabel(st) {
+  if (!st) return null;
+  const from = st.source === 'yours' ? 'your starting number' : 'a formula';
+  if (st.phase === 'start') {
+    const tag = st.day ? `Estimate · day ${Math.min(st.day, st.of)} of ${st.of}` : 'Estimate · no data yet';
+    const when = st.day >= st.of ? 'Your own data starts counting once 7 days are logged and you have 6 weigh-ins in the last 3 weeks.'
+      : `Your own data starts counting on day ${st.of}, with 7 logged days and 6 weigh-ins.`;
+    return { tag, text: `Burn is still ${from}, not your data. ${when}${st.missing.length ? ` The formula is guessing your ${st.missing.length > 1 ? `${st.missing.slice(0, -1).join(', ')} and ${st.missing[st.missing.length - 1]}` : st.missing[0]}; add ${st.missing.length > 1 ? 'them' : 'it'} in Settings > About you.` : ''}` };
+  }
+  const pct = Math.round(st.share * 100);
+  return { tag: `Learning · ${pct}% your data`, text: `Burn is moving from ${from} to your own data: about ${pct}% of it is yours so far. It settles after about 5 to 6 weeks of logging and weigh-ins.` };
 }

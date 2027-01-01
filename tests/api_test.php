@@ -1094,6 +1094,10 @@ check(($sx['settings']['deficit']['warn_kcal'] ?? null) === 500 && $sx['settings
 check($st === 200 && $sx['settings']['deficit']['warn_mode'] === 'kcal' && $sx['settings']['deficit']['warn_kcal'] === 2000 && $sx['settings']['deficit']['warn_pct'] === 1 && $sx['settings']['deficit']['show_today'] === false, 'deficit settings are kept in range');
 api('settings', ['deficit' => ['warn_mode' => 'kcal', 'warn_kcal' => 500, 'warn_pct' => 10, 'show_today' => true]]);
 
+/* About you fields never saved */
+[, $sum] = api('summary');
+check(is_array($sum['about_missing'] ?? null), 'the summary says which About you fields were never saved');
+
 /* Fixing or deleting a body measurement entry */
 api('measurements/save_many', ['date' => $yday, 'values' => ['waist' => 90.5, 'neck' => 40]]);
 $wid = (int) q_val("SELECT id FROM measurements WHERE user_id = 1 AND kind = 'waist' AND date = ?", [$yday]);

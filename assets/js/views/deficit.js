@@ -7,7 +7,7 @@ import { state, loadSummary, markStale, toDisplayW, fromDisplayW, wUnit } from '
 import { pageHead, loading } from '../components.js';
 import { chart } from '../charts.js';
 import { addDays } from '../tdee.js';
-import { deficitSettings, burnOn, levelOf, dailyDeficits, summarize, project, KCAL_PER_KG } from '../deficit.js';
+import { deficitSettings, burnOn, levelOf, dailyDeficits, summarize, project, estimateStatus, estimateLabel, KCAL_PER_KG } from '../deficit.js';
 
 const COLOR = { ok: 'var(--primary)', near: 'var(--kcal)', over: 'var(--red)', overburn: 'var(--red)' };
 const fmtK = (n) => fmt0(Math.round(n));
@@ -31,7 +31,8 @@ export function todayNumbers() {
   const eaten = Math.round((tday.kcal || 0) + extra);
   const b = burnOn(state.model, s.days, today, set.adjust);
   const target = Math.round(state.targets.kcal);
-  return { set, burn: b.burn, base: b.base, adj: b.adj, act: b.act, eaten, target, planned: Math.round(b.base - target), deficit: b.burn - eaten, level: levelOf(eaten, target, b.burn, set) };
+  return { set, burn: b.burn, base: b.base, adj: b.adj, act: b.act, eaten, target, planned: Math.round(b.base - target), deficit: b.burn - eaten, level: levelOf(eaten, target, b.burn, set),
+    est: estimateLabel(estimateStatus(state.model, state.settings, today, s.about_missing)) };
 }
 
 function statusText(n) {
@@ -64,13 +65,15 @@ export function deficitCard({ compact = false, where = 'today' } = {}) {
       h('div', { class: 'df-strip-head' }, h('span', null, h('b', { class: 'num' }, big), ' ', h('span', { class: 'small muted' }, neg ? 'surplus' : 'deficit so far')),
         h('span', { class: 'small muted' }, n.level === 'over' || n.level === 'overburn' ? `${fmtK(n.eaten - n.target)} over target` : `${fmtK(n.target - n.eaten)} left to target`)),
       bar(n),
-      n.level !== 'ok' ? h('span', { class: 'df-strip-msg', role: 'status' }, ...statusText(n)) : null);
+      n.level !== 'ok' ? h('span', { class: 'df-strip-msg', role: 'status' }, ...statusText(n)) : null,
+      n.est ? h('span', { class: 'df-est small' }, h('b', null, n.est.tag), ': burn is still an estimate') : null);
   }
   // On Today the whole card opens the Deficit page; on that page it's just the card.
   const linked = where !== 'page';
   return h(linked ? 'a' : 'section', { class: `card df-card lv-${n.level}${linked ? ' df-link' : ''}`, 'aria-label': linked ? 'Deficit today. Open the Deficit page' : 'Deficit today', href: linked ? '#/food/deficit' : null },
     h('div', { class: 'card-head', style: { alignItems: 'baseline' } }, h('h2', null, 'Deficit'),
       h('span', { class: 'small muted df-planned' }, `Planned ${fmtK(n.planned)}`, linked ? icon('right', 16) : null)),
+    n.est ? h('div', { class: 'df-est' }, h('span', { class: 'df-est-tag' }, n.est.tag), h('span', { class: 'small' }, n.est.text)) : null,
     h('div', { class: 'df-big' }, h('span', { class: 'num' }, big), h('span', { class: 'muted' }, neg ? 'Surplus' : 'Deficit so far')),
     bar(n),
     h('div', { class: 'df-legend small muted' }, h('span', null, `Target ${fmtK(n.target)}`), h('span', null, `Burn ${fmtK(n.burn)}`)),
@@ -137,6 +140,8 @@ export async function render(root, params = []) {
       hline: planned > 0 ? { value: planned, color: 'var(--ink)' } : undefined,
       xLabels: tab === 'month' ? [0, 7, 14, 21, days.length - 1].map(i => ({ i, text: String(+days[i].slice(8)) })) : days.map((d, i) => ({ i, text: new Date(d + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short' }) })),
       yFormat: (v) => fmt0(v), label: `Daily deficit, ${tab === 'month' ? 'last 30 days' : 'last 7 days'}: ${list.map(d => `${shortDate(d.date)} ${fmtK(d.deficit)}`).join(', ')}` });
+    const estBanner = n?.est ? h('section', { class: 'df-est card', 'aria-label': 'Estimate' }, h('span', { class: 'df-est-tag' }, n.est.tag), h('span', { class: 'small' }, n.est.text),
+      n.est.text.includes('About you') ? h('a', { class: 'small', href: '#/settings', style: { fontWeight: 600 } }, 'Open Settings') : null) : null;
     const tabs = h('div', { class: 'segmented big', role: 'tablist', 'aria-label': 'Range' },
       [['today', 'Today'], ['week', 'Week'], ['month', 'Month']].map(([k, l]) => h('button', { role: 'tab', 'aria-selected': String(tab === k), onclick: () => { tab = k; draw(); } }, l)));
     const rangeCard = tab === 'today' ? null : h('section', { class: 'card', 'aria-label': tab === 'month' ? 'Last 30 days' : 'Last 7 days' },
@@ -152,14 +157,15 @@ export async function render(root, params = []) {
       h('p', { class: 'note small' }, `${done.length} logged day${done.length === 1 ? '' : 's'}${sm.surplus ? `, ${sm.surplus} with a surplus` : ''}. ${imperialNote()}${tStart != null && tNow != null ? ` Weight trend: ${toDisplayW(tStart).toFixed(1)} to ${toDisplayW(tNow).toFixed(1)} ${wUnit()} (${tNow - tStart <= 0 ? '−' : '+'}${toDisplayW(Math.abs(tNow - tStart)).toFixed(1)}), the real check.` : ''} Days not logged are left out.`));
     const how = n ? h('section', { class: 'card', 'aria-label': 'How burn is worked out', style: { gap: 0 } }, h('h2', null, 'How burn is worked out'),
       h('div', { class: 'list' },
-        h('div', { class: 'list-row' }, h('div', { class: 'main' }, h('span', { class: 'title' }, 'Weight-based expenditure'), h('span', { class: 'small muted' }, 'From 3 weeks of eating and your weight trend')), h('b', null, fmtK(n.base))),
+        h('div', { class: 'list-row' }, h('div', { class: 'main' }, h('span', { class: 'title' }, 'Weight-based expenditure', n.est ? h('span', { class: 'df-est-tag', style: { marginLeft: '8px' } }, n.est.tag) : null),
+          h('span', { class: 'small muted' }, n.est ? n.est.text : 'From 3 weeks of eating and your weight trend')), h('b', null, fmtK(n.base))),
         h('div', { class: 'list-row' }, h('div', { class: 'main' }, h('span', { class: 'title' }, 'This week’s activity'),
           h('span', { class: 'small muted' }, !set.adjust ? 'Turned off in settings' : n.act.enough ? `WHOOP active calories: ${fmtK(n.act.week)} a day this week against ${fmtK(n.act.usual)} usually` : 'Needs at least 4 days this week and 10 in the last 4 weeks of WHOOP data')),
           h('b', null, `${n.adj >= 0 ? '+' : '−'}${fmtK(Math.abs(n.adj))}`)),
         h('div', { class: 'list-row' }, h('div', { class: 'main' }, h('span', { class: 'title' }, 'Burn a day')), h('b', null, fmtK(n.burn)))),
       h('p', { class: 'note small', style: { marginTop: '8px' } }, 'Updates every day as your weight trend and the week’s activity change. Your calorie target stays fixed.')) : null;
     root.replaceChildren(pageHead('Food', 'Deficit', [h('a', { class: 'btn sm', href: '#/food/deficit/project' }, icon('target', 18), 'Project'), h('a', { class: 'btn sm', href: '#/food/deficit/settings', 'aria-label': 'Deficit settings' }, icon('settings', 18))]),
-      h('div', { class: 'df-layout' }, h('div', { class: 'stack' }, tabs, tab === 'today'
+      h('div', { class: 'df-layout' }, h('div', { class: 'stack' }, estBanner, tabs, tab === 'today'
         ? (list.some(d => d.today) ? deficitCard({ where: 'page' }) : h('section', { class: 'card' }, h('h2', null, 'Today'), h('p', { class: 'note' }, `Nothing logged yet today. Your burn today is about ${fmtK(n?.burn ?? 0)}; the deficit shows once you log food.`), h('a', { class: 'btn', href: '#/food/diary', style: { alignSelf: 'flex-start' } }, icon('plus', 18), 'Log food')))
         : rangeCard), h('div', { class: 'stack' }, how,
         h('a', { class: 'card linkish', href: '#/food/deficit/project', style: { textDecoration: 'none', color: 'inherit', gap: '4px' } }, h('h2', null, 'Projection'), h('span', { class: 'small muted' }, 'Where a steady deficit takes you in 90 days, and when you’d reach your goal')))));
